@@ -1,0 +1,227 @@
+"""
+A minimal in-memory fake of the `supabase-py` client, used ONLY by tests in
+this directory to exercise the service-layer logic (authorization rules,
+claim race-condition guard, status transitions, phone-number gating, media
+upload validation) without a real database or network access.
+
+This is not a general PostgREST emulator — it supports exactly the query
+shapes this backend actually issues (see the grep-able `.table(...)` calls
+across app/services/*.py). If a service function starts using a new query
+shape, this fake needs a matching small addition, the same way the
+frontend's `/tmp/tscheck`-style shims are extended when a new import shows
+up (documented in the project's own verification notes, not shipped as
+production code).
+"""
+from __future__ import annotations
+
+import uuid
+from copy import deepcopy
+from datetime import datetime, timezone
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+class FakeResult:
+    def __init__(self, data):
+        self.data = data
+
+
+class _Query:
+    def __init__(self, store: "FakeSupabase", table: str):
+        self._store = store
+        self._table = table
+        self._op = None
+        self._payload = None
+        self._filters = []  # list of (kind, col, val)
+        self._select_cols = "*"
+        self._single = False
+        self._order_col = None
+        self._order_desc = False
+        self._limit = None
+
+    # -- filter builders ---------------------------------------------------
+    def select(self, cols="*"):
+        self._op = self._op or "select"
+        self._select_cols = cols
+        return self
+
+    def insert(self, payload):
+        self._op = "insert"
+        self._payload = payload
+        return self
+
+    def update(self, payload):
+        self._op = "update"
+        self._payload = payload
+        return self
+
+    def delete(self):
+        self._op = "delete"
+        return self
+
+    def eq(self, col, val):
+        self._filters.append(("eq", col, val))
+        return self
+
+    def is_(self, col, val):
+        self._filters.append(("is", col, val))
+        return self
+
+    def in_(self, col, vals):
+        self._filters.append(("in", col, vals))
+        return self
+
+    def gte(self, col, val):
+        self._filters.append(("gte", col, val))
+        return self
+
+    def order(self, col, desc=False):
+        self._order_col = col
+        self._order_desc = desc
+        return self
+
+    def maybe_single(self):
+        self._single = True
+        return self
+
+    def limit(self, count):
+        self._limit = count
+        return self
+
+    # -- execution -----------------------------------------------------
+    def _matches(self, row):
+        for kind, col, val in self._filters:
+            if kind == "eq" and row.get(col) != val:
+                return False
+            if kind == "is":
+                is_null = row.get(col) is None
+                if val == "null" and not is_null:
+                    return False
+                if val != "null" and is_null:
+                    return False
+            if kind == "in" and row.get(col) not in val:
+                return False
+            if kind == "gte":
+                # ISO 8601 timestamps sort correctly as plain strings, which
+                # is the only kind of `.gte()` this backend issues.
+                row_val = row.get(col)
+                if row_val is None or row_val < val:
+                    return False
+        return True
+
+    def execute(self):
+        table_rows = self._store.tables.setdefault(self._table, [])
+
+        if self._op == "insert":
+            rows = self._payload if isinstance(self._payload, list) else [self._payload]
+            inserted = []
+            for row in rows:
+                new_row = dict(row)
+                new_row.setdefault("id", str(uuid.uuid4()))
+                if self._table == "health_reports":
+                    new_row.setdefault("status", "NEW")
+                    new_row.setdefault("assigned_vet_id", None)
+                    new_row.setdefault("created_at", _now())
+                    new_row.setdefault("updated_at", _now())
+                if self._table == "alerts":
+                    new_row.setdefault("created_at", _now())
+                    new_row.setdefault("updated_at", _now())
+                if self._table in ("report_media",):
+                    new_row.setdefault("uploaded_at", _now())
+                if self._table in ("case_updates", "symptoms", "locations", "animals", "herds", "profiles"):
+                    new_row.setdefault("created_at", _now())
+                table_rows.append(new_row)
+                inserted.append(deepcopy(new_row))
+            return FakeResult(inserted)
+
+        if self._op == "update":
+            updated = []
+            for row in table_rows:
+                if self._matches(row):
+                    row.update(self._payload)
+                    if self._table in ("health_reports", "alerts"):
+                        row["updated_at"] = _now()
+                    updated.append(deepcopy(row))
+            return FakeResult(updated)
+
+        if self._op == "delete":
+            remaining = [r for r in table_rows if not self._matches(r)]
+            removed_count = len(table_rows) - len(remaining)
+            self._store.tables[self._table] = remaining
+            return FakeResult([{"deleted": removed_count}])
+
+        # select
+        matched = [deepcopy(r) for r in table_rows if self._matches(r)]
+
+        # Only join shape this backend actually uses: report_symptoms
+        # embedding symptoms(...). Any plain columns requested alongside the
+        # join (e.g. "report_id,symptoms(code)") are carried through too —
+        # not just the embedded object — since callers group by them.
+        if self._table == "report_symptoms" and "symptoms(" in self._select_cols:
+            plain_cols = [c.strip() for c in self._select_cols.split(",") if c.strip() and "(" not in c]
+            joined = []
+            for row in matched:
+                symptom = next(
+                    (s for s in self._store.tables.get("symptoms", []) if s["id"] == row.get("symptom_id")),
+                    None,
+                )
+                out = {col: row.get(col) for col in plain_cols}
+                out["symptoms"] = (
+                    {"code": symptom["code"], "severity_weight": symptom["severity_weight"]} if symptom else None
+                )
+                joined.append(out)
+            matched = joined
+
+        if self._order_col:
+            matched.sort(key=lambda r: r.get(self._order_col) or "", reverse=self._order_desc)
+
+        if self._limit is not None:
+            matched = matched[: self._limit]
+
+        if self._single:
+            return FakeResult(matched[0] if matched else None)
+        return FakeResult(matched)
+
+
+class _StorageBucket:
+    def __init__(self, store: "FakeSupabase", bucket: str):
+        self._store = store
+        self._bucket = bucket
+
+    def upload(self, path, file, file_options=None):
+        self._store.storage_objects[(self._bucket, path)] = file
+        return {"path": path}
+
+    def create_signed_url(self, path, expires_in):
+        if (self._bucket, path) not in self._store.storage_objects:
+            raise RuntimeError(f"No such object: {path}")
+        return {"signedURL": f"https://fake.local/storage/{self._bucket}/{path}?ttl={expires_in}"}
+
+    def remove(self, paths):
+        for path in paths:
+            self._store.storage_objects.pop((self._bucket, path), None)
+
+
+class _Storage:
+    def __init__(self, store: "FakeSupabase"):
+        self._store = store
+
+    def from_(self, bucket):
+        return _StorageBucket(self._store, bucket)
+
+
+class FakeSupabase:
+    """Drop-in replacement for `get_supabase_admin()`'s return value."""
+
+    def __init__(self):
+        self.tables: dict[str, list[dict]] = {}
+        self.storage_objects: dict[tuple, bytes] = {}
+        self.storage = _Storage(self)
+
+    def table(self, name):
+        return _Query(self, name)
+
+    def seed(self, table: str, rows: list[dict]):
+        self.tables.setdefault(table, []).extend(deepcopy(rows))

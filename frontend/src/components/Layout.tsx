@@ -1,0 +1,164 @@
+import { useEffect, useState } from 'react'
+import { Link, Outlet, useLocation } from 'react-router-dom'
+import { useTranslation } from 'react-i18next'
+
+import { useAuth } from '../context/AuthContext'
+import { roleHomePath } from '../utils/roleHome'
+import Icon, { type IconName } from './Icon'
+import LanguageSwitcher from './LanguageSwitcher'
+
+interface NavItem {
+  to: string
+  labelKey: string
+  icon: IconName
+}
+
+const FARMER_NAV_ITEMS: NavItem[] = [
+  { to: '/dashboard', labelKey: 'nav.dashboard', icon: 'dashboard' },
+  { to: '/report', labelKey: 'nav.report', icon: 'report' },
+  { to: '/reports', labelKey: 'nav.myReports', icon: 'activity' },
+  { to: '/animals', labelKey: 'nav.animals', icon: 'animal' },
+  { to: '/herds', labelKey: 'nav.herds', icon: 'herd' },
+  { to: '/profile', labelKey: 'nav.profile', icon: 'user' },
+]
+
+// A veterinarian's UI is deliberately a different, much smaller nav — no
+// animal/herd/report-submission links, since those are farmer-only
+// concepts (and the backend would reject a vet's attempt to use them
+// anyway).
+const VET_NAV_ITEMS: NavItem[] = [
+  { to: '/vet/cases', labelKey: 'nav.vetCases', icon: 'stethoscope' },
+  { to: '/profile', labelKey: 'nav.profile', icon: 'user' },
+]
+
+// An official's UI is community-level surveillance only — no
+// animal/herd/report-submission or individual-case links, since those are
+// farmer/vet concepts (and the backend would reject an official's attempt
+// to use them anyway; see require_role in app/routers/official.py).
+const OFFICIAL_NAV_ITEMS: NavItem[] = [
+  { to: '/official/dashboard', labelKey: 'nav.officialDashboard', icon: 'dashboard' },
+  { to: '/official/alerts', labelKey: 'nav.alerts', icon: 'bell' },
+  { to: '/official/trends', labelKey: 'nav.trends', icon: 'trendingUp' },
+  { to: '/profile', labelKey: 'nav.profile', icon: 'user' },
+]
+
+// A role this frontend has no dedicated section for (see NoAccessPage) —
+// only the profile link, so the nav never shows a link the current role
+// isn't allowed to open.
+const MINIMAL_NAV_ITEMS: NavItem[] = [{ to: '/profile', labelKey: 'nav.profile', icon: 'user' }]
+
+export default function Layout() {
+  const { t } = useTranslation()
+  const { profile, signOut } = useAuth()
+  const location = useLocation()
+  const [drawerOpen, setDrawerOpen] = useState(false)
+
+  const navItems =
+    profile?.role === 'VETERINARIAN'
+      ? VET_NAV_ITEMS
+      : profile?.role === 'FARMER' || profile?.role === 'FIELD_WORKER'
+        ? FARMER_NAV_ITEMS
+        : profile?.role === 'OFFICIAL'
+          ? OFFICIAL_NAV_ITEMS
+          : MINIMAL_NAV_ITEMS
+
+  // Close the mobile drawer automatically whenever the route changes, so a
+  // farmer tapping a nav link doesn't have to also tap the backdrop.
+  useEffect(() => {
+    setDrawerOpen(false)
+  }, [location.pathname])
+
+  function isActive(to: string) {
+    return location.pathname === to || location.pathname.startsWith(`${to}/`)
+  }
+
+  const navLinks = (
+    <nav className="app-nav" aria-label="Primary">
+      {navItems.map((item) => (
+        <Link
+          key={item.to}
+          to={item.to}
+          className={`app-nav-link${isActive(item.to) ? ' app-nav-link-active' : ''}`}
+          aria-current={isActive(item.to) ? 'page' : undefined}
+        >
+          <Icon name={item.icon} size={19} />
+          {t(item.labelKey)}
+        </Link>
+      ))}
+    </nav>
+  )
+
+  return (
+    <div className="app-shell">
+      <a href="#main-content" className="skip-link">
+        Skip to main content
+      </a>
+
+      <header className="app-header">
+        <div className="app-header-start">
+          <button
+            type="button"
+            className="app-drawer-toggle"
+            aria-label="Open navigation menu"
+            aria-expanded={drawerOpen}
+            onClick={() => setDrawerOpen(true)}
+          >
+            <Icon name="menu" size={22} />
+          </button>
+          <Link to={roleHomePath(profile?.role)} className="app-title">
+            <span className="app-title-mark" aria-hidden="true">
+              <Icon name="shield" size={20} />
+            </span>
+            {t('app.title')}
+          </Link>
+        </div>
+        <div className="app-header-actions">
+          <LanguageSwitcher />
+          {profile && (
+            <Link to="/profile" className="app-header-user">
+              <Icon name="user" size={14} />
+              {profile.full_name}
+            </Link>
+          )}
+          <button type="button" className="button-ghost" onClick={() => void signOut()}>
+            <Icon name="logout" size={16} />
+            {t('nav.signOut')}
+          </button>
+        </div>
+      </header>
+
+      <div className="app-body">
+        <aside className="app-sidebar">{navLinks}</aside>
+
+        {drawerOpen && (
+          <div className="app-drawer-backdrop" onClick={() => setDrawerOpen(false)} aria-hidden="true" />
+        )}
+        <aside className={`app-drawer${drawerOpen ? ' app-drawer-open' : ''}`}>
+          <div className="app-drawer-header">
+            <span className="app-title">
+              <span className="app-title-mark" aria-hidden="true">
+                <Icon name="shield" size={18} />
+              </span>
+              {t('app.title')}
+            </span>
+            <button
+              type="button"
+              className="app-drawer-toggle"
+              aria-label="Close navigation menu"
+              onClick={() => setDrawerOpen(false)}
+            >
+              <Icon name="close" size={20} />
+            </button>
+          </div>
+          {navLinks}
+        </aside>
+
+        <main className="app-main" id="main-content">
+          <div className="app-main-inner">
+            <Outlet />
+          </div>
+        </main>
+      </div>
+    </div>
+  )
+}

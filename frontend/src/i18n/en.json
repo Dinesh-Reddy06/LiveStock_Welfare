@@ -1,0 +1,17 @@
+{
+  "app": { "title": "Livestock Health Surveillance" },
+  "nav": {
+    "dashboard": "Dashboard",
+    "report": "Report a health issue",
+    "signOut": "Sign out",
+    "animals": "My animals",
+    "herds": "My herds",
+    "myReports": "My reports",
+    "vetCases": "Veterinary cases",
+    "profile": "My profile",
+    "officialDashboard": "Dashboard",
+    "alerts": "Alerts",
+    "trends": "Trends"
+  },
+  "dashboard": { "welcome": "Welcome, {{name}}" }
+}
