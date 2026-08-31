@@ -1,641 +1,256 @@
-# SIH 2026 — Livestock Health Surveillance & Early Warning System
+# 🐄 SIH 2026 — Livestock Health Surveillance & Early Warning System
 
-## IMPORTANT: READ THIS ENTIRE DOCUMENT BEFORE WRITING OR CHANGING ANY CODE
+A multilingual livestock health surveillance and decision-support platform designed to help **farmers, veterinarians, field workers, and veterinary officials** identify health risks early, prioritize cases, and monitor emerging livestock health patterns.
 
-You are helping build an SIH 2026 project. This project has already been planned and designed conceptually. **Do not redesign the project, replace the architecture, introduce an unrelated technology stack, or make assumptions that conflict with this document.**
-
-Your role is to act as a disciplined senior full-stack development partner and help implement the project incrementally.
+> **Note:** This system is designed for surveillance, triage, early warning, and decision support. It does **not diagnose diseases or replace veterinary professionals**.
 
 ---
 
-## 1. PROJECT OVERVIEW
+## 📌 Overview
 
-We are building a **multilingual livestock health surveillance and decision-support system**.
+Livestock diseases can spread rapidly, particularly in rural communities where access to veterinary services and timely information may be limited.
 
-The system helps:
+This platform provides a digital workflow for:
 
-- Farmers report animal health problems.
-- Farmers understand how urgent a situation may be and receive safe next-step guidance.
-- Veterinarians view and manage reported cases.
-- Veterinary officials monitor regional health patterns.
-- The system identify unusual clusters of similar reports across time and location for early warning.
+- 🧑‍🌾 Farmers to report livestock health problems
+- 🩺 Veterinarians and field workers to review and manage cases
+- 📊 Officials to monitor regional livestock health trends
+- 🚨 Early detection of unusual patterns across locations and time
+- 🌐 Multilingual access for users
+- 📱 Responsive use across mobile, tablet, and desktop devices
 
-### Critical principle
-
-This system **does NOT diagnose diseases and does NOT replace veterinarians**.
-
-It is an:
-
-> Early-warning, surveillance, triage, and decision-support system.
-
-The core project has two parallel capabilities:
-
-### A. Individual Triage
-
-When a farmer submits a health report, the system assesses factors such as:
-
-- Symptoms
-- Severity
-- Number of animals affected
-- Mortality
-- Other relevant risk indicators
-
-The system produces an explainable urgency level such as:
-
-- Monitor
-- Needs Veterinary Attention
-- Urgent
-
-It then provides safe, non-diagnostic next-step guidance.
-
-### B. Community Surveillance / Early Warning
-
-At the same time, the system analyzes reports collectively.
-
-It looks for unusual patterns involving:
-
-- Location proximity
-- Time
-- Similar symptoms
-- Number of affected animals
-- Severity
-- Mortality
-
-Example:
-
-Normal pattern:
-
-> A few fever reports spread across several weeks.
-
-Potential unusual pattern:
-
-> Many similar reports from nearby villages within a short period.
-
-The system should flag this as a **possible cluster requiring veterinary attention**, not claim that a specific disease outbreak has been diagnosed.
+The system combines **individual case triage** with **community-level surveillance** to provide actionable information and support coordinated veterinary response.
 
 ---
 
-## 2. FIXED TECHNOLOGY STACK
+## 🎯 Key Objectives
 
-### Frontend
-
-**React**
-
-Build a responsive web application/PWA suitable for:
-
-- Mobile use by farmers
-- Laptop/desktop use by veterinarians
-- Dashboard use by officials
-
-Use standard modern React tooling and a maintainable component structure.
-
-**Do NOT use:**
-
-- Flutter
-- Dart
-- React Native
-- Any mobile framework that replaces our React web frontend
-- Any unnecessary frontend framework that changes our planned architecture
-
-**Do not introduce a new stack without explicitly explaining why and asking for approval first.**
+1. Improve the speed and accessibility of livestock health reporting.
+2. Help prioritize cases based on severity and risk indicators.
+3. Identify unusual clusters of similar health reports.
+4. Provide farmers with safe, non-diagnostic next-step guidance.
+5. Help veterinarians manage incoming cases efficiently.
+6. Provide officials with regional surveillance and trend information.
+7. Support multilingual and low-connectivity environments.
 
 ---
 
-### Backend
-
-**FastAPI + Python**
-
-FastAPI is responsible for:
-
-- REST APIs
-- Business logic
-- Authentication integration
-- Database interaction
-- Individual Triage Engine
-- Farmer Guidance generation
-- Community Early Warning / Cluster Detection Engine
-- Alerts and workflow management
-
-Keep the backend modular and maintainable.
-
----
-
-### Database, Authentication, and Storage
-
-**Supabase + PostgreSQL**
-
-Supabase should provide:
-
-- PostgreSQL database
-- Authentication
-- Storage for optional health-report photos/files
-
-**IMPORTANT: DATABASE FIRST**
-
-The PostgreSQL database structure has already been designed and created in Supabase.
-
-**Before writing application code, give the user the option to connect the existing Supabase project.**
-
-Ask for the required Supabase connection/configuration details and guide the user through connecting the existing project.
-
-Then:
-
-1. Inspect the existing database schema.
-2. Understand the tables, relationships, constraints, and existing data.
-3. Confirm how the application will use the existing schema.
-4. Preserve the existing database structure unless a change is explicitly discussed and approved.
-
-**DO NOT:**
-
-- Create a completely new database if the existing one can be connected.
-- Silently replace existing tables.
-- Drop tables.
-- Perform destructive migrations.
-- Invent a different schema without checking the existing Supabase database first.
-
-If the existing schema needs clarification, **stop and ask before changing it**.
-
-The database structure and project design should remain consistent with our previously planned entities, including concepts such as:
-
-- Users and roles
-- Farmers
-- Veterinarians / field workers
-- Officials
-- Herds / animals
-- Health reports
-- Symptoms
-- Locations
-- Vaccination records
-- Alerts
-- Case updates / investigations
-
-Use the actual existing Supabase schema as the source of truth.
-
----
-
-## 3. CORE SYSTEM ARCHITECTURE
-
-The intended architecture is:
-
-```
-FARMER / VET / FIELD WORKER / OFFICIAL
-        ↓
-REACT FRONTEND / RESPONSIVE PWA
-```
-
-Features include:
-
-- Health reporting
-- Role-based screens
-- Optional photo upload
-- Multilingual UI
-- Offline data capture where implemented
-
-```
-        ↓
-FASTAPI BACKEND
-```
-
-Responsibilities include:
-
-- APIs
-- Validation
-- Business logic
-- Individual Triage Engine
-- Farmer Guidance
-- Community Early Warning Engine
-- Alert generation
-
-```
-        ↓
-SUPABASE
-```
-
-- PostgreSQL
-- Authentication
-- Storage
-
-The backend may also later connect to:
-
-- Weather/environment APIs
-- Optional AI services where genuinely useful
-
-**Do not put core decision-making responsibility entirely inside an LLM.**
-
-The triage and outbreak/cluster logic must remain explainable and implemented primarily as our own Python-based logic.
-
----
-
-## 4. DEVELOPMENT PHILOSOPHY
-
-Follow this order:
-
-```
-WORKING CORE PRODUCT
-→ SMART SURVEILLANCE
-→ EXTERNAL INTEGRATIONS
-→ OPTIONAL AI ENHANCEMENTS
-→ POLISH & PRESENTATION
-```
-
-Do not overengineer early.
-
-Do not add AI merely because this is an AI coding environment.
-
-Do not add machine learning unless there is appropriate data and a genuine reason to use it.
-
-Start with an explainable:
-
-- Rule-based system
-- Risk scoring
-- Statistical/spatiotemporal pattern detection
-
-Later, ML-based anomaly detection may be explored if suitable historical data becomes available.
-
----
-
-## 5. DEVELOPMENT PHASES
-
-### PHASE 0 — EXISTING PROJECT AND DATABASE INSPECTION
-
-Before implementing features:
-
-1. Inspect the current repository.
-2. Explain the current project structure.
-3. Check whether any code already exists.
-4. Ask the user for Supabase connection details/configuration.
-5. Connect to the existing Supabase project when the user is ready.
-6. Inspect and document the existing database schema.
-7. Confirm that the existing schema aligns with the application workflow.
-
-**STOP AND CONFIRM**
-
-Before major code generation, provide a short implementation plan describing:
-
-- What exists already
-- What will be built first
-- How the frontend, backend, and database will connect
-
-Wait for confirmation if there is any uncertainty.
-
----
-
-### PHASE 1 — DESIGN THE SOLUTION
-
-Preserve and implement the existing project approach.
-
-The solution should support the complete:
-
-```
-REPORT → ANALYZE → GUIDE → ESCALATE
-```
-
-workflow.
-
-Define and implement the workflow for the major users:
-
-**Farmer**
-
-- Login/authentication
-- Manage basic livestock/herd information
-- Submit health reports
-- Select symptoms
-- Provide severity/affected animal information
-- Optionally upload photos
-- Receive urgency assessment and guidance
-- View relevant alerts
-
-**Veterinarian / Para-vet / Field Worker**
-
-- View incoming cases
+## 🧩 Core Features
+
+### 🧑‍🌾 Farmer Portal
+
+- User registration and authentication
+- Livestock and herd management
+- Health issue reporting
+- Symptom selection and severity information
+- Number of affected animals and mortality reporting
+- Optional health-report photo uploads
+- Individual urgency assessment
+- Safe next-step guidance
+- Report history
+- Relevant alerts and advisories
+
+### 🩺 Veterinarian / Field Worker Portal
+
+- View incoming health cases
 - Prioritize high-risk reports
-- Review case information and photos
+- Review case details and submitted photos
 - Update case status
-- Add investigation or follow-up information
-- Respond to possible clusters where appropriate
+- Add investigation and follow-up information
+- Respond to potential health clusters
 
-**Official**
+### 📊 Official Surveillance Dashboard
 
-- View surveillance dashboard
-- Monitor regional trends
-- View alerts and possible clusters
-- Understand risk patterns
-- Support coordinated response
-
----
-
-## 6. PHASE 2 — SYSTEM DESIGN
-
-Before building everything at once, organize the system properly.
-
-### Frontend Design
-
-Create a clear React application structure.
-
-Plan:
-
-- Pages/routes
-- Shared components
-- Role-based dashboards
-- Forms
-- API services
-- Authentication handling
-- State management only as needed
-- Responsive layouts
-
-The UI should prioritize clarity and usability over unnecessary visual complexity.
-
-Farmers may have limited technical familiarity and may use mobile devices, so health reporting must be simple.
-
-### Backend Design
-
-Organize FastAPI into clear modules, for example:
-
-- API routes
-- Schemas/models
-- Services
-- Database access
-- Authentication/authorization
-- Triage engine
-- Early warning engine
-- Alert logic
-
-Avoid putting the entire application into one large file.
-
-### API Design
-
-Define APIs before blindly connecting everything.
-
-Typical areas may include:
-
-- Authentication/user profile
-- Health reports
-- Animals/herds
-- Symptoms
-- Case management
-- Alerts
-- Dashboard/surveillance data
-
-Use the existing database schema and application requirements as the source of truth.
+- Regional livestock health monitoring
+- Health-report trends
+- Possible cluster visualization
+- Alerts and early warnings
+- Risk-pattern analysis
+- Information to support coordinated response
 
 ---
 
-## 7. PHASE 3 — BUILD THE CORE APPLICATION
+## 🧠 Individual Triage
 
-Build incrementally.
-
-### Step 1: Project Foundation
-
-Set up the React frontend and FastAPI backend cleanly.
-
-Ensure:
-
-- Frontend runs independently
-- Backend runs independently
-- Environment variables are properly handled
-- Secrets are never committed to Git
-- Clear setup instructions exist
-
-### Step 2: Supabase Integration
-
-Connect the existing Supabase project.
-
-Integrate:
-
-- PostgreSQL
-- Authentication as planned
-- Storage for optional photos
-
-Confirm the connection works before building large amounts of functionality on top of it.
-
-### Step 3: Backend Core
-
-Implement:
-
-- Database connectivity
-- API validation
-- Role-aware access where needed
-- Core CRUD operations required by the application
-
-### Step 4: Individual Health Reporting
-
-Implement the farmer health-reporting flow end-to-end:
-
-```
-Frontend form
-    ↓
-FastAPI API
-    ↓
-Validation
-    ↓
-Existing Supabase PostgreSQL database
-    ↓
-Triage evaluation
-    ↓
-Guidance returned to the user
-```
-
-Build and test this complete vertical slice before moving on.
-
----
-
-## 8. INDIVIDUAL TRIAGE ENGINE
-
-The Individual Triage Engine should be implemented in Python and should be explainable.
-
-It should evaluate relevant inputs such as:
+When a farmer submits a health report, the system evaluates relevant indicators such as:
 
 - Reported symptoms
 - Severity
-- Number of animals affected
+- Number of affected animals
 - Mortality
-- Other approved risk indicators
+- Other relevant risk factors
 
-It should produce a clear urgency category.
+The system produces an explainable urgency level:
 
-Example categories:
+| Level | Meaning |
+|---|---|
+| 🟢 **Monitor** | Continue observation and follow the provided guidance |
+| 🟠 **Veterinary Attention** | Veterinary assessment is recommended |
+| 🔴 **Urgent** | Prompt veterinary attention is recommended |
 
-- MONITOR
-- VETERINARY_ATTENTION
-- URGENT
-
-The output should also contain explainable reasoning internally so we can demonstrate why a report received a particular urgency level.
-
-The system must not say:
-
-> "Your animal has disease X."
-
-Instead, guidance should be phrased safely, for example:
-
-> "Multiple animals are affected. Please contact a veterinary professional and monitor other animals for similar symptoms."
-
-Keep medical/veterinary recommendations non-diagnostic and aligned with the project's decision-support role.
+The triage engine is designed to provide **explainable, rule-based risk assessment** rather than unsupported disease diagnosis.
 
 ---
 
-## 9. COMMUNITY EARLY WARNING ENGINE
+## 🚨 Community Early Warning
 
-The second major technical component is community surveillance.
+Individual reports can also be analyzed collectively to identify unusual patterns.
 
-When health reports arrive, the system should analyze patterns across reports.
+The early-warning engine considers factors including:
 
-Consider factors such as:
-
-**Location** — Are reports occurring in the same or nearby areas?
-
-**Time** — Are similar reports increasing unusually within a short period?
-
-**Symptoms** — Are similar symptom patterns appearing repeatedly?
-
-**Scale** — How many animals and reports are affected?
-
-**Severity and Mortality** — Are serious cases increasing?
-
-Start with an explainable approach using:
-
-- Rules
-- Risk scores
-- Statistical thresholds
-- Time-based analysis
-- Location-based grouping/clustering
-
-The engine should produce:
-
-- Normal activity
-- Suspicious pattern
-- Possible cluster / early warning
-
-Alerts should be explainable and traceable to the underlying reports and conditions.
-
----
-
-## 10. FRONTEND REQUIREMENTS
-
-The previous implementation failed primarily because the frontend became unnecessarily complicated and moved away from the intended stack.
-
-This time:
-
-**Use React only for the frontend.**
-
-Keep the frontend:
-
-- Clean
-- Modular
-- Responsive
-- Easy to debug
-- Easy for a student team to understand
-
-Do not generate a huge complicated frontend all at once.
-
-Build screen-by-screen and test each major workflow.
-
-Suggested major areas:
-
-**Public/Auth**
-
-- Login
-- Registration if required
-- Language selection
-
-**Farmer**
-
-- Dashboard
-- Report health issue
-- Animal/herd records
-- Report history
-- Guidance and alerts
-
-**Veterinarian**
-
-- Case list
-- Priority cases
-- Case details
-- Investigation/update workflow
-
-**Official**
-
-- Surveillance dashboard
-- Trends
-- Possible clusters
-- Alerts
-
-The frontend must communicate with FastAPI through clearly defined APIs.
-
-Avoid directly scattering database queries throughout React components unless there is a deliberate and approved Supabase integration requirement.
-
----
-
-## 11. MULTILINGUAL SUPPORT
-
-Initial target languages:
-
-- English
-- Telugu
-- Hindi
-
-The interface should be designed so additional languages can be added later.
-
-Important design principle:
-
-The UI may display symptoms in different languages, but the system should use standardized internal symptom identifiers/codes where appropriate.
+- **Location** — proximity of reports
+- **Time** — changes in reporting frequency
+- **Symptoms** — similarity between reported symptoms
+- **Scale** — number of reports and affected animals
+- **Severity** — increase in serious cases
+- **Mortality** — unusual mortality patterns
 
 For example:
 
-- FEVER
-- WEAKNESS
-- COUGH
-
-This allows reports from different language interfaces to be analyzed together.
-
-Do not make language support an afterthought that requires rewriting the application later.
-
----
-
-## 12. OFFLINE / LOW-CONNECTIVITY SUPPORT
-
-The application is intended to eventually support low or unreliable connectivity.
-
-Use a practical store-and-forward approach:
-
-**Online:** Submit data to the backend normally.
-
-**Offline:** Save report data locally and synchronize when connectivity returns.
-
-Do not attempt to build an overly complex synchronization system before the core online workflow works.
-
-First build:
-
-1. Working online application
-2. Clear data flow
-3. Then offline capture and synchronization
-
----
-
-## 13. OPTIONAL PHOTO UPLOAD
-
-Farmers or field workers may optionally attach photos to health reports.
-
-Use Supabase Storage if appropriate.
-
-The workflow should be:
-
-```
-Frontend upload
-    ↓
-Secure storage
-    ↓
-Store the relevant reference/path according to the existing database design
-    ↓
-Authorized veterinarian can view the image
+```text
+Normal Activity
+      ↓
+Increasing Reports
+      ↓
+Suspicious Pattern
+      ↓
+Possible Cluster
+      ↓
+Veterinary / Official Attention
 ```
 
-Photo upload must be optional. The core health-reporting workflow should work without photos.
+A detected cluster represents a **potential early warning requiring investigation**. It does not represent a confirmed disease outbreak.
 
 ---
 
-## 14. WEATHER AND ENVIRONMENTAL CONTEXT
+## 🏗️ System Architecture
 
-Weather/environmental data can later be used as a supporting factor.
+```text
+┌───────────────────────────────────────────┐
+│       Farmers / Veterinarians /           │
+│       Field Workers / Officials           │
+└─────────────────────┬─────────────────────┘
+                      │
+                      ▼
+┌───────────────────────────────────────────┐
+│        React Responsive Web App           │
+│          / Progressive Web App             │
+└─────────────────────┬─────────────────────┘
+                      │
+                      │ REST APIs
+                      ▼
+┌───────────────────────────────────────────┐
+│            FastAPI Backend                 │
+│                                           │
+│  • Authentication & Authorization         │
+│  • API Validation                         │
+│  • Business Logic                         │
+│  • Health Reports                         │
+│  • Triage Engine                           │
+│  • Early Warning Engine                   │
+│  • Alerts & Case Management               │
+└─────────────────────┬─────────────────────┘
+                      │
+                      ▼
+┌───────────────────────────────────────────┐
+│          Supabase / PostgreSQL             │
+│                                           │
+│  • Database                               │
+│  • Authentication                         │
+│  • File Storage                           │
+└───────────────────────────────────────────┘
+```
+
+---
+
+## 🛠️ Technology Stack
+
+| Layer | Technology |
+|---|---|
+| Frontend | **React** |
+| Backend | **FastAPI + Python** |
+| Database | **PostgreSQL** |
+| Authentication | **Supabase Auth** |
+| File Storage | **Supabase Storage** |
+| API Communication | **REST API** |
+| Decision Logic | **Python-based rule/risk engine** |
+
+---
+
+## 🌐 Multilingual Support
+
+The initial interface supports:
+
+- 🇬🇧 English
+- 🇮🇳 Telugu
+- 🇮🇳 Hindi
+
+The application is designed so additional languages can be introduced without changing the underlying health-reporting and analysis logic.
+
+Health symptoms can be displayed in different languages while maintaining standardized internal identifiers for consistent analysis.
+
+---
+
+## 📶 Low-Connectivity Support
+
+The platform is designed with rural and low-connectivity environments in mind.
+
+The intended workflow is:
+
+```text
+             INTERNET AVAILABLE
+                    │
+                    ▼
+             Submit Report
+                    │
+                    ▼
+              Backend / DB
+```
+
+When connectivity is unavailable:
+
+```text
+             NO INTERNET
+                  │
+                  ▼
+          Store Report Locally
+                  │
+                  ▼
+       Connection Becomes Available
+                  │
+                  ▼
+           Synchronize Data
+```
+
+Offline synchronization is implemented progressively after the core online workflow is established.
+
+---
+
+## 📷 Health Report Photos
+
+Farmers and field workers can optionally attach photographs to health reports.
+
+The intended workflow is:
+
+```text
+Photo
+  ↓
+React Application
+  ↓
+Supabase Storage
+  ↓
+Report Reference
+  ↓
+Authorized Veterinarian
+```
+
+Photos are optional; the health-reporting workflow does not depend on them.
+
+---
+
+## 🌦️ Environmental Context
+
+Weather and environmental information can be incorporated as additional context for surveillance.
 
 Potential factors include:
 
@@ -644,199 +259,248 @@ Potential factors include:
 - Humidity
 - Sudden environmental changes
 
-Weather data should **increase or contextualize attention**, not be treated as proof of a disease outbreak.
-
-Do not build this before the core reporting and early-warning workflow is working.
+Environmental data is treated as a **supporting risk factor**, not evidence of a confirmed disease outbreak.
 
 ---
 
-## 15. OPTIONAL AI FEATURES
+## 🤖 AI-Assisted Features
 
-AI/LLMs may be used only when they provide genuine value.
-
-Possible future uses:
+AI can be incorporated where it provides practical value, such as:
 
 - Understanding free-text symptom descriptions
 - Multilingual assistance
-- Summarizing reports for veterinarians
+- Summarizing health reports for veterinarians
+- Supporting user interaction
 
-However:
+The core triage and early-warning logic remains **explainable and independently functional**.
 
-- AI must not replace the core triage engine.
-- AI must not be responsible for unsupported diagnosis.
-- AI features should be modular and optional.
-- The core system must work without an LLM.
-
-Do not introduce AI APIs prematurely.
+The system is not dependent on an LLM for disease diagnosis or core decision-making.
 
 ---
 
-## 16. ALERTS AND ROLE-BASED RESPONSE
+## 🔐 Safety & Privacy
 
-Different users receive different information.
+The system follows a decision-support approach:
 
-**Farmers** receive:
-
-- Urgency level
-- Safe next-step guidance
-- Relevant advisories
-
-**Veterinarians** receive:
-
-- New cases
-- High-priority cases
-- Possible cluster information
-- Case investigation information
-
-**Officials** receive:
-
-- Regional surveillance information
-- Trends
-- Cluster alerts
-- Information useful for planning and response
+- It does not claim to diagnose diseases.
+- Veterinary professionals remain responsible for clinical assessment.
+- Alerts represent potential risks requiring investigation.
+- Sensitive credentials and secrets should be stored using environment variables.
+- Access to cases and uploaded files should be controlled according to user roles.
 
 ---
 
-## 17. TESTING STRATEGY
+## 🧪 Testing
 
-Do not wait until the end to test.
+The system is tested incrementally as individual components are developed.
 
-Test each module as it is built.
+Important scenarios include:
 
-Eventually test scenarios such as:
+### Normal Activity
 
-**Normal activity** — A small number of unrelated reports over time.
+A small number of unrelated health reports over time.
 
-**Increasing activity** — Reports gradually increase.
+### Increasing Activity
 
-**Suspicious cluster** — Many similar reports appear nearby within a short time.
+A gradual increase in reports within a region.
 
-The system should demonstrate a progression similar to:
+### Suspicious Cluster
 
-```
-Normal Activity
-→ Increasing Reports
-→ Suspicious Cluster
-→ Alert
-```
+Multiple similar reports occurring within a nearby geographical area over a short period.
 
-Also test:
+### Other Tests
 
 - Authentication and authorization
 - API validation
 - Database integration
-- Frontend-backend communication
-- Photo upload if implemented
-- Offline → online synchronization when implemented
+- Frontend–backend communication
+- Case management
+- Photo upload
+- Alert generation
+- Offline synchronization when implemented
 
 ---
 
-## 18. DEPLOYMENT
+## 🚀 Demo Workflow
 
-Deployment comes after the core application works.
+The SIH demonstration can showcase the complete workflow:
 
-Likely approach:
+```text
+Farmer Login
+     ↓
+Submit Livestock Health Report
+     ↓
+Report Stored
+     ↓
+Individual Triage
+     ↓
+Urgency Assessment
+     ↓
+Safe Guidance
+     ↓
+Additional Reports
+     ↓
+Community Pattern Analysis
+     ↓
+Possible Cluster Detected
+     ↓
+Alert Generated
+     ↓
+Veterinarian / Official Dashboard
+```
 
-- React frontend: suitable static/web hosting platform
-- FastAPI backend: suitable Python/backend hosting platform
-- Database/Auth/Storage: Supabase
-
-Do not force all components onto one platform if that creates unnecessary complexity.
-
-Keep deployment configuration documented and reproducible.
-
----
-
-## 19. SIH DEMO REQUIREMENTS
-
-The final project should support a reliable end-to-end demonstration.
-
-A good demo flow should eventually show:
-
-1. Farmer logs in.
-2. Farmer submits a livestock health report.
-3. Report is stored in the system.
-4. Individual Triage Engine evaluates urgency.
-5. Farmer receives safe guidance.
-6. Multiple simulated reports are added.
-7. Community Early Warning Engine detects an unusual pattern.
-8. A possible cluster/alert appears.
-9. Veterinarian or official views the information through their dashboard.
-
-The project should be demonstrable even if real-world data is limited by using realistic simulated data.
+Realistic simulated data can be used to demonstrate community-level pattern detection when sufficient real-world data is unavailable.
 
 ---
 
-## 20. CODE QUALITY RULES
+## 📂 Project Structure
 
-When implementing:
+The project follows a modular frontend/backend architecture.
 
-- Prefer simple, understandable code.
-- Explain major architectural decisions.
-- Do not overengineer.
-- Do not create unnecessary microservices.
-- Do not introduce a new programming language or framework without approval.
-- Keep frontend and backend responsibilities separate.
-- Use environment variables for secrets.
-- Add clear error handling.
-- Add validation.
-- Write documentation for setup and major modules.
-- Keep commits/changes logically organized when Git is being used.
+```text
+LiveStock_Welfare/
+│
+├── frontend/          # React application
+│
+├── backend/           # FastAPI application
+│
+├── database/          # Database-related resources
+│
+├── docs/              # Project documentation
+│
+├── .gitignore
+├── README.md
+└── ...
+```
 
-When changing existing code:
-
-1. Inspect it first.
-2. Explain what you found.
-3. Make the smallest sensible change.
-4. Avoid rewriting working code unnecessarily.
-
----
-
-## 21. HOW TO WORK WITH THE USER
-
-Work in phases.
-
-Do NOT generate the entire application in one response or one uncontrolled implementation pass.
-
-For each major phase:
-
-1. Explain what will be built.
-2. Show the proposed file/module changes.
-3. Implement the phase.
-4. Explain how to run and test it.
-5. Confirm the result before moving to the next major feature.
-
-If something is unclear, ask.
-
-If a technology choice conflicts with this README, ask before proceeding.
+> The exact structure may evolve as implementation progresses.
 
 ---
 
-## 22. FIRST TASK — DO THIS NOW
+## ⚙️ Getting Started
 
-Before writing major application features:
+### Prerequisites
 
-1. Read this entire README.
-2. Inspect the existing repository.
-3. Summarize the current project state.
-4. Ask the user whether they are ready to connect the existing Supabase project.
-5. Provide clear options/instructions for connecting Supabase securely.
-6. Once Supabase is connected, inspect the existing PostgreSQL schema.
-7. Summarize the actual schema and relationships.
-8. Compare it against the project workflow in this README.
-9. Identify any gaps or questions WITHOUT making destructive changes.
-10. Propose the exact Phase 1 / first implementation plan.
+Make sure the following are installed:
 
-**Do not start inventing a new project architecture.**
+- Node.js and npm
+- Python 3.x
+- Git
+- A Supabase project
 
-**Do not introduce Dart, Flutter, or another replacement frontend stack.**
+### Clone the Repository
 
-**The target stack is React + FastAPI + Python + existing PostgreSQL/Supabase.**
+```bash
+git clone https://github.com/Dinesh-Reddy06/LiveStock_Welfare.git
+cd LiveStock_Welfare
+```
 
-Build carefully, incrementally, and keep the project understandable by the student team.
+### Frontend
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+### Backend
+
+```bash
+cd backend
+python -m venv venv
+```
+
+Activate the virtual environment.
+
+**Windows:**
+
+```powershell
+venv\Scripts\activate
+```
+
+**Linux/macOS:**
+
+```bash
+source venv/bin/activate
+```
+
+Install dependencies:
+
+```bash
+pip install -r requirements.txt
+```
+
+Start the FastAPI server:
+
+```bash
+uvicorn main:app --reload
+```
+
+### Environment Variables
+
+Create the required environment configuration for the frontend and backend.
+
+Do **not** commit secrets, API keys, passwords, or private credentials to the repository.
 
 ---
 
-## ONE-LINE PROJECT SUMMARY
+## 🗄️ Database
 
-A multilingual livestock health surveillance platform that combines individual case triage with spatiotemporal analysis of community health reports to provide early warnings, actionable guidance, and coordinated veterinary response.
+The application uses **PostgreSQL through Supabase**.
+
+Core data concepts include:
+
+- Users and roles
+- Farmers
+- Veterinarians / field workers
+- Officials
+- Animals and herds
+- Health reports
+- Symptoms
+- Locations
+- Vaccination records
+- Alerts
+- Case investigations and updates
+
+The database schema should remain consistent with the application's workflows and relationships.
+
+---
+
+## 🔮 Future Enhancements
+
+Potential future improvements include:
+
+- Advanced anomaly detection using historical data
+- Expanded language support
+- Improved offline synchronization
+- Weather and environmental integrations
+- Additional analytics and visualization
+- AI-assisted report summarization
+- Mobile/PWA enhancements
+- Integration with additional veterinary and livestock data sources
+
+---
+
+## 🏆 Smart India Hackathon 2026
+
+This project is being developed as part of **Smart India Hackathon 2026 (SIH 2026)**.
+
+The goal is to demonstrate how digital health surveillance, explainable risk assessment, multilingual interfaces, and community-level pattern detection can support faster and more coordinated livestock health response.
+
+---
+
+## 📄 Project Summary
+
+**SIH 2026 — Livestock Health Surveillance & Early Warning System** is a multilingual platform that combines **individual livestock health triage** with **spatiotemporal analysis of community health reports** to provide early warnings, actionable guidance, and coordinated veterinary response.
+
+---
+
+## 👥 Team
+
+**SIH 2026 Project Team**
+
+---
+
+## 📜 License
+
+Add the project's license information here when finalized.
