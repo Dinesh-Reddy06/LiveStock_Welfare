@@ -1,4 +1,4 @@
-export type Role = 'FARMER' | 'VETERINARIAN' | 'FIELD_WORKER' | 'OFFICIAL'
+export type Role = 'FARMER' | 'VETERINARIAN' | 'OFFICIAL' | 'PARA_VET'
 
 export interface Profile {
   id: string
@@ -114,9 +114,16 @@ export interface MediaItem {
   uploaded_at: string
 }
 
+// A case_updates row's own status can also be 'FIELD_VISIT' (MAJOR PHASE 1,
+// section A) — a para-vet's field note, which never changes the report's
+// own `status` column (ReportStatus above). Kept as a separate type rather
+// than widening ReportStatus itself, since health_reports.status can still
+// never be FIELD_VISIT.
+export type CaseUpdateStatus = ReportStatus | 'FIELD_VISIT'
+
 export interface CaseUpdate {
   id: string
-  status: ReportStatus
+  status: CaseUpdateStatus
   notes: string | null
   updated_by_role: Role | null
   created_at: string
@@ -171,6 +178,12 @@ export interface HealthReportDetail {
   assigned_vet_id: string | null
   media: MediaItem[]
   case_updates: CaseUpdate[]
+  // MAJOR PHASE 1: visible to the reporter, the assigned vet, and any
+  // authorized para-vet — same "one connected system" transparency as
+  // case_updates/media above. Always present (an empty array, never
+  // undefined) even for a report with no referrals/escalations yet.
+  diagnostic_referrals: DiagnosticReferral[]
+  escalations: CaseEscalation[]
   created_at: string
   updated_at: string
 }
@@ -285,4 +298,253 @@ export interface TrendsData {
   top_symptoms: SymptomCount[]
   animal_type_distribution: AnimalTypeCount[]
   location_distribution: LocationCount[]
+}
+
+// ---------------------------------------------------------------------------
+// Phase 6: Smart Geographic Routing & Jurisdiction Management
+// ---------------------------------------------------------------------------
+
+// Shared shape for both a veterinarian's service areas (GET/PUT
+// /vet/service-areas) and an official's jurisdiction (GET/PUT
+// /official/jurisdictions) — district-based only, see geo_service.py.
+// An empty list means "unscoped": see the sees-everything fallback
+// documented on the backend for accounts that haven't configured this yet.
+export interface DistrictAssignment {
+  districts: string[]
+}
+
+// ---------------------------------------------------------------------------
+// Phase 7: Weather & Environmental Intelligence
+// ---------------------------------------------------------------------------
+
+// One real reading for a location -- `observed_at` may be older than "now"
+// (a stale-cache fallback), so it's always shown alongside the numbers
+// rather than implying this is necessarily live. All fields except
+// `observed_at` are optional because a real provider can legitimately
+// return a partial reading.
+export interface WeatherSnapshot {
+  location_id: string
+  temperature_c: number | null
+  humidity_percent: number | null
+  rainfall_mm: number | null
+  weather_condition: string | null
+  observed_at: string
+}
+
+// General livestock-care awareness, never a diagnosis -- see
+// weather_service.py's advisory thresholds.
+export interface EnvironmentalAdvisory {
+  code: string
+  title: string
+  message: string
+}
+
+// Returned by both GET /health-reports/{id}/weather and
+// GET /official/alerts/{id}/weather. `weather` is null (with a plain
+// `unavailable_reason`) when no reading could be resolved -- never fake
+// numbers to fill the gap.
+export interface WeatherContext {
+  location_id: string
+  weather: WeatherSnapshot | null
+  advisories: EnvironmentalAdvisory[]
+  unavailable_reason: string | null
+}
+
+// ---------------------------------------------------------------------------
+// MAJOR PHASE 1: Health Records, Para-Vet Support & Diagnostics/Escalation
+// ---------------------------------------------------------------------------
+
+// -- C/D: vaccination & treatment records (vaccination_records /
+// treatment_records — both already existed in the schema; see care.py) ----
+
+export interface VaccinationRecord {
+  id: string
+  animal_id: string | null
+  herd_id: string | null
+  vaccine_name: string
+  vaccination_date: string
+  next_due_date: string | null
+  administered_by: string | null
+  administered_by_name: string | null
+  notes: string | null
+  created_at?: string
+}
+
+// Exactly one of animal_id/herd_id must be set — enforced both here (the
+// caller always supplies one or the other, never both/neither) and again on
+// the backend (VaccinationCreate's own validator).
+export interface VaccinationInput {
+  animal_id?: string | null
+  herd_id?: string | null
+  vaccine_name: string
+  vaccination_date: string
+  next_due_date?: string | null
+  notes?: string | null
+}
+
+export interface TreatmentRecord {
+  id: string
+  animal_id: string | null
+  herd_id: string | null
+  related_report_id: string | null
+  treatment_date: string
+  treatment_description: string
+  provided_by: string | null
+  provided_by_name: string | null
+  notes: string | null
+  created_at?: string
+}
+
+export interface TreatmentInput {
+  animal_id?: string | null
+  herd_id?: string | null
+  related_report_id?: string | null
+  treatment_date: string
+  treatment_description: string
+  notes?: string | null
+}
+
+// -- B: unified animal/herd health-history timeline -----------------------
+
+export type HistoryEventType = 'HEALTH_REPORT' | 'VACCINATION' | 'TREATMENT' | 'DIAGNOSTIC_REFERRAL'
+
+export interface HistoryEvent {
+  id: string
+  event_type: HistoryEventType
+  occurred_at: string
+  title: string
+  description: string | null
+  status: string | null
+  recorded_by_name: string | null
+  related_report_id: string | null
+}
+
+export interface AnimalHistory {
+  animal: Animal
+  events: HistoryEvent[]
+}
+
+export interface HerdHistory {
+  herd: Herd
+  events: HistoryEvent[]
+}
+
+// -- E: diagnostic/veterinary facilities (reference data only — never
+// hardcoded on the frontend, always fetched from GET /facilities) --------
+
+export type FacilityType = 'LABORATORY' | 'DISPENSARY' | 'HOSPITAL' | 'CLINIC'
+
+export interface Facility {
+  id: string
+  name: string
+  facility_type: FacilityType
+  location: LocationOption
+  phone_number: string | null
+  notes: string | null
+  created_at?: string | null
+}
+
+// -- F: sample collection + diagnostic referral ----------------------------
+
+export type ReferralStatus = 'REQUESTED' | 'SAMPLE_COLLECTED' | 'SENT' | 'RESULT_AVAILABLE'
+
+export interface DiagnosticReferral {
+  id: string
+  report_id: string
+  facility: Facility
+  requested_by: string
+  requested_by_name: string | null
+  status: ReferralStatus
+  sample_type: string | null
+  notes: string | null
+  result_notes: string | null
+  requested_at: string
+  sample_collected_at: string | null
+  sent_at: string | null
+  result_at: string | null
+  updated_at: string
+}
+
+export interface DiagnosticReferralInput {
+  facility_id: string
+  sample_type?: string | null
+  notes?: string | null
+}
+
+// Only the three forward steps a vet can move a referral through after
+// creation — it always starts life as REQUESTED.
+export interface DiagnosticReferralStatusInput {
+  status: 'SAMPLE_COLLECTED' | 'SENT' | 'RESULT_AVAILABLE'
+  result_notes?: string | null
+}
+
+// -- G: case escalation -----------------------------------------------------
+
+export type EscalationStatus = 'OPEN' | 'ACKNOWLEDGED' | 'RESOLVED'
+
+export interface CaseEscalation {
+  id: string
+  report_id: string
+  escalated_by: string
+  escalated_by_name: string | null
+  district: string
+  reason: string
+  status: EscalationStatus
+  resolution_notes: string | null
+  created_at: string
+  updated_at: string
+}
+
+// Official's escalation queue row — carries just enough non-identifying
+// report context (severity, animal type, location) to triage, the same
+// PII-free pattern as ContributingReportSummary/AlertListItem above.
+export interface CaseEscalationListItem extends CaseEscalation {
+  location: LocationOption | null
+  triage_level: TriageLevel | null
+  animal_type: string | null
+}
+
+export interface CaseEscalationDetail {
+  escalation: CaseEscalation
+  report: ContributingReportSummary | null
+  location: LocationOption | null
+}
+
+export interface CaseEscalationInput {
+  reason: string
+}
+
+export interface CaseEscalationStatusInput {
+  status: 'ACKNOWLEDGED' | 'RESOLVED'
+  resolution_notes?: string | null
+}
+
+// -- A: para-veterinary worker field-visit note ----------------------------
+
+export interface FieldVisitNoteInput {
+  notes: string
+}
+
+// ---------------------------------------------------------------------------
+// Req #14: in-app notifications
+// ---------------------------------------------------------------------------
+
+export type NotificationType = 'CASE_UPDATE' | 'ALERT' | 'TRIAGE_RESULT' | 'VACCINATION_REMINDER' | 'GENERAL'
+
+export interface NotificationItem {
+  id: string
+  type: NotificationType
+  title: string
+  message: string
+  is_read: boolean
+  // When set, the frontend can link straight through to the underlying
+  // case (role-aware — see notificationMeta.ts) or alert. Never both at
+  // once in practice, but the type allows either or neither.
+  related_report_id: string | null
+  related_alert_id: string | null
+  created_at: string
+}
+
+export interface UnreadCount {
+  unread_count: number
 }

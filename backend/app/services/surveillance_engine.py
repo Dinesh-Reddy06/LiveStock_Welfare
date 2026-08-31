@@ -47,12 +47,21 @@ Design notes:
     alerts stay current with real activity; and on-demand via
     POST /official/alerts/recompute (app/routers/official.py) for a full
     re-scan, e.g. after seeding demo data or for a live demo.
+
+Req #14: officials covering a new alert's district are notified once,
+on the very first time it's created (never on a subsequent refresh of an
+already-ACTIVE alert) — see _upsert_alert. Best-effort/non-blocking, the
+same pattern used everywhere a notification is created in this backend.
 """
+import logging
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Set, Tuple
 
 from app.core.supabase_client import get_supabase_admin
+from app.services import geo_service, notification_service
+
+logger = logging.getLogger(__name__)
 
 # --- Tunable thresholds -----------------------------------------------------
 # How far back a detection run looks at all. Covers both the "recent" and
@@ -201,6 +210,28 @@ def _upsert_alert(
         payload["status"] = "ACTIVE"
         result = supabase.table("alerts").insert(payload).execute()
         alert = result.data[0]
+        # Req #14: notify only on a genuinely NEW alert, never on a refresh
+        # of an already-active one — otherwise every subsequent report at
+        # the same location would re-notify every official for the same
+        # ongoing cluster.
+        try:
+            district = None
+            location_row = (
+                supabase.table("locations").select("district").eq("id", location_id).maybe_single().execute()
+            )
+            if location_row and location_row.data:
+                district = location_row.data.get("district")
+            if district:
+                officials = geo_service.officials_covering_district(district)
+                notification_service.create_for_many(
+                    officials,
+                    "ALERT",
+                    f"New {alert_type.replace('_', ' ').title()} alert in {district}",
+                    description,
+                    related_alert_id=alert["id"],
+                )
+        except Exception:  # noqa: BLE001 - notifications are best-effort, see module docstring
+            logger.warning("Failed to notify officials of new alert at location %s", location_id, exc_info=True)
 
     # Link any newly-contributing reports (idempotent — skip ones already linked).
     linked = (

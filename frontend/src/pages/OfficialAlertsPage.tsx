@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 
 import { apiClient } from '../api/apiClient'
 import AlertCard from '../components/AlertCard'
@@ -8,17 +9,18 @@ import Icon from '../components/Icon'
 import PageHeader from '../components/PageHeader'
 import type { AlertListItem, AlertStatus } from '../types'
 
-const STATUS_FILTERS: { value: AlertStatus | 'ALL'; label: string }[] = [
-  { value: 'ALL', label: 'All' },
-  { value: 'ACTIVE', label: 'Active' },
-  { value: 'INVESTIGATING', label: 'Investigating' },
-  { value: 'RESOLVED', label: 'Resolved' },
+const STATUS_FILTERS: { value: AlertStatus | 'ALL'; labelKey: string }[] = [
+  { value: 'ALL', labelKey: 'officialAlerts.filterAll' },
+  { value: 'ACTIVE', labelKey: 'alertStatus.ACTIVE' },
+  { value: 'INVESTIGATING', labelKey: 'alertStatus.INVESTIGATING' },
+  { value: 'RESOLVED', labelKey: 'alertStatus.RESOLVED' },
 ]
 
 /** Full early-warning alert queue, prioritized by severity then recency
  * (see official_service.list_alerts / _sort_by_severity_then_recency),
  * with an optional status filter. */
 export default function OfficialAlertsPage() {
+  const { t } = useTranslation()
   const [statusFilter, setStatusFilter] = useState<AlertStatus | 'ALL'>('ALL')
   const [alerts, setAlerts] = useState<AlertListItem[]>([])
   const [loading, setLoading] = useState(true)
@@ -26,19 +28,22 @@ export default function OfficialAlertsPage() {
   const [refreshing, setRefreshing] = useState(false)
   const [refreshError, setRefreshError] = useState<string | null>(null)
 
-  const load = useCallback(async (status: AlertStatus | 'ALL') => {
-    setLoading(true)
-    setError(null)
-    try {
-      const query = status === 'ALL' ? '' : `?status=${status}`
-      const list = await apiClient.get<AlertListItem[]>(`/official/alerts${query}`)
-      setAlerts(list)
-    } catch {
-      setError('Could not load alerts. Please check your connection and try again.')
-    } finally {
-      setLoading(false)
-    }
-  }, [])
+  const load = useCallback(
+    async (status: AlertStatus | 'ALL') => {
+      setLoading(true)
+      setError(null)
+      try {
+        const query = status === 'ALL' ? '' : `?status=${status}`
+        const list = await apiClient.get<AlertListItem[]>(`/official/alerts${query}`)
+        setAlerts(list)
+      } catch {
+        setError(t('officialAlerts.loadError'))
+      } finally {
+        setLoading(false)
+      }
+    },
+    [t],
+  )
 
   useEffect(() => {
     void load(statusFilter)
@@ -51,7 +56,7 @@ export default function OfficialAlertsPage() {
       await apiClient.post<AlertListItem[]>('/official/alerts/recompute', {})
       await load(statusFilter)
     } catch {
-      setRefreshError('Could not refresh alerts. Please try again.')
+      setRefreshError(t('officialAlerts.refreshFailed'))
     } finally {
       setRefreshing(false)
     }
@@ -59,13 +64,10 @@ export default function OfficialAlertsPage() {
 
   return (
     <div className="page">
-      <PageHeader
-        title="Early-warning alerts"
-        description="Community-level patterns detected across real farmer reports — symptom clusters, elevated mortality, and unusual increases in report volume."
-      >
+      <PageHeader title={t('officialAlerts.heading')} description={t('officialAlerts.description')}>
         <button type="button" className="button-secondary" onClick={() => void handleRefreshAlerts()} disabled={refreshing}>
           <Icon name="refresh" size={15} />
-          {refreshing ? 'Refreshing…' : 'Refresh alerts'}
+          {refreshing ? t('officialAlerts.refreshingAlerts') : t('officialAlerts.refreshAlerts')}
         </button>
       </PageHeader>
 
@@ -77,21 +79,17 @@ export default function OfficialAlertsPage() {
             className={`filter-chip${statusFilter === filter.value ? ' filter-chip-active' : ''}`}
             onClick={() => setStatusFilter(filter.value)}
           >
-            {filter.label}
+            {t(filter.labelKey)}
           </button>
         ))}
       </div>
 
-      {loading && <p className="loading-text">Loading…</p>}
+      {loading && <p className="loading-text">{t('common.loading')}</p>}
       {error && <Alert variant="error">{error}</Alert>}
       {refreshError && <Alert variant="error">{refreshError}</Alert>}
 
       {!loading && !error && alerts.length === 0 && (
-        <EmptyState
-          icon="bell"
-          title="No alerts"
-          description="No early-warning alerts match this filter right now."
-        />
+        <EmptyState icon="bell" title={t('officialAlerts.emptyTitle')} description={t('officialAlerts.emptyDescription')} />
       )}
 
       {alerts.length > 0 && (

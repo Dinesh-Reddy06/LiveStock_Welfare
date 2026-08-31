@@ -1,13 +1,15 @@
+import type { TFunction } from 'i18next'
+
 import type { IconName } from '../components/Icon'
 import type { AlertStatus, AlertType } from '../types'
 
 // Farmer/official-friendly presentation on top of the raw alerts.alert_type
 // / alerts.status values — the stored values are never renamed (same
-// pattern as caseStatus.ts's STATUS_LABEL for health_reports.status).
-export const ALERT_TYPE_LABEL: Record<AlertType, string> = {
-  SYMPTOM_CLUSTER: 'Symptom cluster',
-  HIGH_MORTALITY: 'Elevated mortality',
-  UNUSUAL_INCREASE: 'Unusual increase in reports',
+// pattern as caseStatus.ts's statusLabel for health_reports.status). Labels
+// come from i18n's `alertType.*` / `alertStatus.*` keys — every caller must
+// pass the `t` function from its own useTranslation().
+export function alertTypeLabel(t: TFunction, type: AlertType): string {
+  return t(`alertType.${type}`)
 }
 
 export const ALERT_TYPE_ICON: Record<AlertType, IconName> = {
@@ -16,10 +18,8 @@ export const ALERT_TYPE_ICON: Record<AlertType, IconName> = {
   UNUSUAL_INCREASE: 'trendingUp',
 }
 
-export const ALERT_STATUS_LABEL: Record<AlertStatus, string> = {
-  ACTIVE: 'Active',
-  INVESTIGATING: 'Investigating',
-  RESOLVED: 'Resolved',
+export function alertStatusLabel(t: TFunction, status: AlertStatus): string {
+  return t(`alertStatus.${status}`)
 }
 
 export const ALERT_STATUS_TONE: Record<AlertStatus, 'neutral' | 'primary' | 'accent'> = {

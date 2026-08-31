@@ -6,6 +6,8 @@ import { useAuth } from '../context/AuthContext'
 import { roleHomePath } from '../utils/roleHome'
 import Icon, { type IconName } from './Icon'
 import LanguageSwitcher from './LanguageSwitcher'
+import NotificationBell from './NotificationBell'
+import OfflineSyncStatus from './OfflineSyncStatus'
 
 interface NavItem {
   to: string
@@ -31,6 +33,16 @@ const VET_NAV_ITEMS: NavItem[] = [
   { to: '/profile', labelKey: 'nav.profile', icon: 'user' },
 ]
 
+// MAJOR PHASE 1, section A: a para-vet's nav is deliberately just as small
+// as a vet's — their case queue plus profile. They have no report-submission
+// or animal/herd-management concepts of their own (those stay farmer-only),
+// and diagnostics/escalation actions are veterinarian-only, so no extra nav
+// entries are needed for those either.
+const PARA_VET_NAV_ITEMS: NavItem[] = [
+  { to: '/para-vet/cases', labelKey: 'nav.paraVetCases', icon: 'stethoscope' },
+  { to: '/profile', labelKey: 'nav.profile', icon: 'user' },
+]
+
 // An official's UI is community-level surveillance only — no
 // animal/herd/report-submission or individual-case links, since those are
 // farmer/vet concepts (and the backend would reject an official's attempt
@@ -38,6 +50,7 @@ const VET_NAV_ITEMS: NavItem[] = [
 const OFFICIAL_NAV_ITEMS: NavItem[] = [
   { to: '/official/dashboard', labelKey: 'nav.officialDashboard', icon: 'dashboard' },
   { to: '/official/alerts', labelKey: 'nav.alerts', icon: 'bell' },
+  { to: '/official/escalations', labelKey: 'nav.escalations', icon: 'alertTriangle' },
   { to: '/official/trends', labelKey: 'nav.trends', icon: 'trendingUp' },
   { to: '/profile', labelKey: 'nav.profile', icon: 'user' },
 ]
@@ -56,11 +69,13 @@ export default function Layout() {
   const navItems =
     profile?.role === 'VETERINARIAN'
       ? VET_NAV_ITEMS
-      : profile?.role === 'FARMER' || profile?.role === 'FIELD_WORKER'
-        ? FARMER_NAV_ITEMS
-        : profile?.role === 'OFFICIAL'
-          ? OFFICIAL_NAV_ITEMS
-          : MINIMAL_NAV_ITEMS
+      : profile?.role === 'PARA_VET'
+        ? PARA_VET_NAV_ITEMS
+        : profile?.role === 'FARMER'
+          ? FARMER_NAV_ITEMS
+          : profile?.role === 'OFFICIAL'
+            ? OFFICIAL_NAV_ITEMS
+            : MINIMAL_NAV_ITEMS
 
   // Close the mobile drawer automatically whenever the route changes, so a
   // farmer tapping a nav link doesn't have to also tap the backdrop.
@@ -91,7 +106,7 @@ export default function Layout() {
   return (
     <div className="app-shell">
       <a href="#main-content" className="skip-link">
-        Skip to main content
+        {t('app.skipToContent')}
       </a>
 
       <header className="app-header">
@@ -113,6 +128,7 @@ export default function Layout() {
           </Link>
         </div>
         <div className="app-header-actions">
+          <NotificationBell />
           <LanguageSwitcher />
           {profile && (
             <Link to="/profile" className="app-header-user">
@@ -126,6 +142,8 @@ export default function Layout() {
           </button>
         </div>
       </header>
+
+      <OfflineSyncStatus />
 
       <div className="app-body">
         <aside className="app-sidebar">{navLinks}</aside>

@@ -8,7 +8,7 @@ from app.services.animal_service import AnimalNotFoundError
 router = APIRouter(prefix="/animals", tags=["animals"])
 
 # Scoped to farmers managing their own livestock (matches this phase's
-# requirements). Not opened to FIELD_WORKER/VETERINARIAN/OFFICIAL — those
+# requirements). Not opened to VETERINARIAN/PARA_VET/OFFICIAL — those
 # roles view animals only through health-report/case context, not as an
 # owner-editable list, so extending access is left for when that need
 # actually shows up rather than guessed at now.

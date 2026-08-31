@@ -610,6 +610,21 @@ button:disabled {
   gap: 1rem;
 }
 
+/* Incident-location field (Phase 7): not a plain <label>+<input> pair like
+   its neighbours, since it may show a saved-vs-different toggle above the
+   dropdown — mirrors .form label's own spacing/typography instead. */
+.location-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.form-label-text {
+  font-weight: 600;
+  font-size: 0.88rem;
+  color: var(--color-text);
+}
+
 @media (max-width: 560px) {
   .form-row {
     grid-template-columns: 1fr;
@@ -1106,6 +1121,15 @@ button:disabled {
   color: var(--color-primary-800);
 }
 
+.radio-chip-disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.radio-chip-disabled input {
+  cursor: not-allowed;
+}
+
 /* =========================================================================
    Urgency badge & severity visualization
    ========================================================================= */
@@ -1127,6 +1151,35 @@ button:disabled {
 .guidance-text {
   font-size: 1.05rem;
   margin: 0;
+}
+
+.guidance-subheading {
+  margin: 0.9rem 0 0.4rem;
+  font-size: 0.82rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--color-text-muted);
+}
+
+.guidance-bullet-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.guidance-bullet-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.45rem;
+  color: var(--color-text);
+  font-size: 0.9rem;
+}
+
+.guidance-bullet-list li .icon {
+  margin-top: 0.2rem;
+  color: var(--color-primary-600);
+  flex-shrink: 0;
 }
 
 .severity-card {
@@ -1218,6 +1271,135 @@ button:disabled {
   margin-top: 0.2rem;
   color: var(--color-primary-600);
   flex-shrink: 0;
+}
+
+/* =========================================================================
+   Environmental context (Phase 7: weather & advisories)
+   ========================================================================= */
+.weather-stat-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.5rem;
+  margin-bottom: 0.85rem;
+}
+
+.weather-stat {
+  display: flex;
+  flex-direction: column;
+}
+
+.weather-stat-value {
+  font-size: 1.2rem;
+  font-weight: 700;
+  color: var(--color-accent-700);
+  line-height: 1.2;
+}
+
+.weather-stat-label {
+  font-size: 0.78rem;
+  color: var(--color-text-muted);
+  font-weight: 600;
+}
+
+.weather-advisory-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.weather-advisory-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  background: var(--color-medium-tint);
+  border: 1px solid var(--color-medium);
+  border-radius: var(--radius-md);
+  padding: 0.65rem 0.85rem;
+}
+
+.weather-advisory-list li .icon {
+  margin-top: 0.2rem;
+  color: var(--color-medium);
+  flex-shrink: 0;
+}
+
+.weather-advisory-list li strong {
+  display: block;
+  font-size: 0.88rem;
+  color: var(--color-text);
+}
+
+.weather-advisory-list li p {
+  margin: 0.15rem 0 0;
+  font-size: 0.85rem;
+  color: var(--color-text-muted);
+}
+
+/* Farmer Dashboard's simple "weather app" style card (Phase 7 polish) —
+   deliberately its own compact look, distinct from EnvironmentalContextCard
+   (the fuller report/case/alert card above), per "resemble the simple
+   information style users expect from a weather application". */
+.weather-hero-card {
+  background: linear-gradient(135deg, var(--color-accent-50), var(--color-surface));
+}
+
+.weather-hero-main {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+}
+
+.weather-hero-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 60px;
+  height: 60px;
+  border-radius: var(--radius-md);
+  background: var(--color-accent-100);
+  color: var(--color-accent-700);
+  flex-shrink: 0;
+}
+
+.weather-hero-temp {
+  font-size: 1.9rem;
+  font-weight: 700;
+  color: var(--color-primary-900);
+  line-height: 1.1;
+  margin: 0;
+}
+
+.weather-hero-condition {
+  margin: 0.1rem 0 0;
+  font-size: 0.95rem;
+  color: var(--color-text-muted);
+  font-weight: 600;
+}
+
+.weather-hero-location {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  margin: 0.6rem 0 0;
+  font-size: 0.82rem;
+  color: var(--color-text-subtle);
+}
+
+.weather-hero-extra {
+  display: flex;
+  gap: 1.1rem;
+  margin-top: 0.6rem;
+  font-size: 0.85rem;
+  color: var(--color-text-muted);
+}
+
+.weather-hero-advisory {
+  margin: 0.75rem 0 0;
+  padding: 0.65rem 0.85rem;
+  background: var(--color-primary-50);
+  border-radius: var(--radius-md);
+  font-size: 0.88rem;
+  color: var(--color-primary-900);
 }
 
 /* =========================================================================
@@ -1574,6 +1756,58 @@ button:disabled {
   margin: 0.15rem 0 0;
 }
 
+/* =========================================================================
+   MAJOR PHASE 1: diagnostic referrals, escalations, vaccination/treatment
+   records, and the unified animal/herd history timeline. Deliberately
+   reuses the same card/badge/timeline visual language above rather than
+   introducing a new style — .record-list is the shared "list of small
+   sub-records inside a Card" pattern used by referrals, escalations, and
+   vaccination/treatment history.
+   ========================================================================= */
+.record-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+  margin: 0.5rem 0;
+  padding: 0;
+  list-style: none;
+}
+
+.record-list-item {
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  padding: 0.7rem 0.85rem;
+  background: var(--color-surface-muted);
+}
+
+.record-list-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.25rem;
+}
+
+.record-list-item p {
+  margin: 0.2rem 0 0;
+  font-size: 0.9rem;
+}
+
+/* Para-vet case queue reuses .vet-case-grid/.vet-case-card as-is (same
+   shape of card, no claim action) — no new grid rules needed. */
+
+/* Unified animal/herd history timeline — same visual language as
+   .case-timeline, with an added event-type badge on each entry. */
+.history-timeline-item .record-list-item-top {
+  margin-bottom: 0.15rem;
+}
+
+.history-form-tabs {
+  display: flex;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+
 /* Photo/video evidence gallery + uploader */
 .media-grid {
   display: grid;
@@ -1893,4 +2127,194 @@ button:disabled {
   font-size: 0.76rem;
   font-weight: 700;
   flex-shrink: 0;
+}
+
+/* =========================================================================
+   Notification bell (Req #14)
+   ========================================================================= */
+.notification-bell {
+  position: relative;
+}
+
+.notification-bell-trigger {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-sm);
+  border: none;
+  background: transparent;
+  color: white;
+  cursor: pointer;
+}
+
+.notification-bell-trigger:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.notification-bell-badge {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 3px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-pill);
+  background: var(--color-urgent);
+  color: white;
+  font-size: 0.65rem;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.notification-panel {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  width: min(360px, 90vw);
+  max-height: 70vh;
+  overflow-y: auto;
+  background: var(--color-surface);
+  color: var(--color-text);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  z-index: 30;
+}
+
+.notification-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.85rem 1rem;
+  border-bottom: 1px solid var(--color-border);
+  font-weight: 700;
+  color: var(--color-primary-900);
+}
+
+.notification-panel-empty {
+  padding: 1.5rem 1rem;
+  text-align: center;
+  color: var(--color-text-muted);
+  font-size: 0.88rem;
+  margin: 0;
+}
+
+.notification-panel-error {
+  padding: 0.75rem 1rem;
+  color: var(--color-danger);
+  font-size: 0.85rem;
+  margin: 0;
+}
+
+.notification-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.notification-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  width: 100%;
+  padding: 0.7rem 1rem;
+  border: none;
+  border-bottom: 1px solid var(--color-border);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.notification-item:hover {
+  background: var(--color-surface-muted);
+}
+
+.notification-item-unread {
+  background: var(--color-primary-50);
+}
+
+.notification-item-unread:hover {
+  background: var(--color-primary-100);
+}
+
+.notification-item-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-muted);
+  color: var(--color-primary-800);
+  flex-shrink: 0;
+}
+
+.notification-item-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-width: 0;
+  flex: 1;
+}
+
+.notification-item-title {
+  font-weight: 700;
+  font-size: 0.86rem;
+  color: var(--color-text);
+}
+
+.notification-item-message {
+  font-size: 0.82rem;
+  color: var(--color-text-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.notification-item-when {
+  font-size: 0.72rem;
+  color: var(--color-text-subtle);
+}
+
+.notification-item-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--color-accent-600);
+  flex-shrink: 0;
+  margin-top: 0.3rem;
+}
+
+.notification-item-chevron {
+  color: var(--color-text-subtle);
+  flex-shrink: 0;
+  margin-top: 0.35rem;
+}
+
+/* =========================================================================
+   Offline report queue (PWA)
+   ========================================================================= */
+.offline-sync-status {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.55rem 1.25rem;
+  background: var(--color-medium-tint);
+  color: var(--color-medium);
+  font-size: 0.85rem;
+  font-weight: 600;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.pending-sync-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
 }

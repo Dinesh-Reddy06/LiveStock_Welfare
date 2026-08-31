@@ -1,16 +1,20 @@
+import { useTranslation } from 'react-i18next'
+
 import type { CaseUpdate } from '../types'
-import { STATUS_LABEL } from '../utils/caseStatus'
+import { caseUpdateStatusLabel } from '../utils/caseStatus'
 import Icon from './Icon'
 
 interface CaseTimelineProps {
   updates: CaseUpdate[]
 }
 
-const ROLE_LABEL: Record<string, string> = {
-  FARMER: 'You',
-  FIELD_WORKER: 'Field worker',
-  VETERINARIAN: 'Veterinarian',
-  OFFICIAL: 'Official',
+// FARMER shows as "You" (the timeline is always viewed by the case's own
+// participants), while other roles show their role name.
+const ROLE_LABEL_KEY: Record<string, string> = {
+  FARMER: 'roleLabel.you',
+  VETERINARIAN: 'roleLabel.VETERINARIAN',
+  PARA_VET: 'roleLabel.PARA_VET',
+  OFFICIAL: 'roleLabel.OFFICIAL',
 }
 
 function formatWhen(iso: string): string {
@@ -25,8 +29,10 @@ function formatWhen(iso: string): string {
 /** Chronological list of every status change on a case — shared by the
  * farmer's own report view and the vet's case review view. */
 export default function CaseTimeline({ updates }: CaseTimelineProps) {
+  const { t } = useTranslation()
+
   if (updates.length === 0) {
-    return <p className="section-hint">No activity yet.</p>
+    return <p className="section-hint">{t('caseTimeline.noActivity')}</p>
   }
 
   return (
@@ -38,9 +44,12 @@ export default function CaseTimeline({ updates }: CaseTimelineProps) {
           </span>
           <div>
             <p className="case-timeline-status">
-              {STATUS_LABEL[update.status]}
+              {caseUpdateStatusLabel(t, update.status)}
               {update.updated_by_role && (
-                <span className="case-timeline-actor"> · {ROLE_LABEL[update.updated_by_role] ?? update.updated_by_role}</span>
+                <span className="case-timeline-actor">
+                  {' '}
+                  · {update.updated_by_role in ROLE_LABEL_KEY ? t(ROLE_LABEL_KEY[update.updated_by_role]) : update.updated_by_role}
+                </span>
               )}
             </p>
             {update.notes && <p className="case-timeline-notes">{update.notes}</p>}

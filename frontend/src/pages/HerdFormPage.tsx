@@ -1,5 +1,6 @@
 import { type FormEvent, useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
+import { useTranslation } from 'react-i18next'
 
 import { apiClient, ApiError } from '../api/apiClient'
 import Alert from '../components/Alert'
@@ -10,6 +11,7 @@ import type { AnimalType, Herd, HerdInput, LocationOption } from '../types'
 const ANIMAL_TYPES: AnimalType[] = ['CATTLE', 'BUFFALO', 'GOAT', 'SHEEP', 'POULTRY', 'OTHER']
 
 export default function HerdFormPage() {
+  const { t } = useTranslation()
   const { herdId } = useParams<{ herdId?: string }>()
   const isEditing = Boolean(herdId)
   const navigate = useNavigate()
@@ -45,7 +47,7 @@ export default function HerdFormPage() {
           setLocationId(locationList[0].id)
         }
       } catch {
-        if (!cancelled) setLoadError('Could not load this form. Please check your connection and reload.')
+        if (!cancelled) setLoadError(t('herdForm.loadError'))
       } finally {
         if (!cancelled) setLoading(false)
       }
@@ -54,18 +56,18 @@ export default function HerdFormPage() {
     return () => {
       cancelled = true
     }
-  }, [herdId])
+  }, [herdId, t])
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
     setFormError(null)
 
     if (!locationId) {
-      setFormError('Please select a location.')
+      setFormError(t('herdForm.selectLocationError'))
       return
     }
     if (totalCount < 1) {
-      setFormError('Herd count must be at least 1.')
+      setFormError(t('herdForm.minCountError'))
       return
     }
 
@@ -85,8 +87,7 @@ export default function HerdFormPage() {
       }
       navigate('/herds')
     } catch (err) {
-      const message =
-        err instanceof ApiError ? String(err.detail ?? err.message) : 'Could not save this herd.'
+      const message = err instanceof ApiError ? String(err.detail ?? err.message) : t('herdForm.saveFailed')
       setFormError(message)
     } finally {
       setSubmitting(false)
@@ -98,40 +99,40 @@ export default function HerdFormPage() {
       <p className="page-footnote">
         <Link to="/herds" className="icon-link">
           <Icon name="arrowLeft" size={15} />
-          Back to my herds
+          {t('herdForm.backToHerds')}
         </Link>
       </p>
-      <h1>{isEditing ? 'Edit herd' : 'Add a herd'}</h1>
+      <h1>{isEditing ? t('herdForm.editHeading') : t('herdForm.addHeading')}</h1>
 
       <Card>
-        {loading && <p className="loading-text">Loading…</p>}
+        {loading && <p className="loading-text">{t('common.loading')}</p>}
         {loadError && <Alert variant="error">{loadError}</Alert>}
 
         {!loading && !loadError && (
           <form onSubmit={handleSubmit} className="form">
             <label>
-              Animal type
+              {t('herdForm.animalType')}
               <select value={animalType} onChange={(e) => setAnimalType(e.target.value as AnimalType)}>
                 {ANIMAL_TYPES.map((type) => (
                   <option key={type} value={type}>
-                    {type}
+                    {t(`animalType.${type}`)}
                   </option>
                 ))}
               </select>
             </label>
 
             <label>
-              Herd name (optional)
+              {t('herdForm.herdNameOptional')}
               <input
                 value={herdName}
                 onChange={(e) => setHerdName(e.target.value)}
-                placeholder="e.g. Backyard flock"
+                placeholder={t('herdForm.herdNamePlaceholder')}
               />
             </label>
 
             <div className="form-row">
               <label>
-                Number of animals in this herd
+                {t('herdForm.totalCount')}
                 <input
                   type="number"
                   min={1}
@@ -142,7 +143,7 @@ export default function HerdFormPage() {
               </label>
 
               <label>
-                Location
+                {t('herdForm.location')}
                 <select value={locationId} onChange={(e) => setLocationId(e.target.value)}>
                   {locations.map((loc) => (
                     <option key={loc.id} value={loc.id}>
@@ -157,10 +158,10 @@ export default function HerdFormPage() {
 
             <div className="form-actions">
               <button type="submit" disabled={submitting}>
-                {submitting ? 'Saving…' : isEditing ? 'Save changes' : 'Add herd'}
+                {submitting ? t('common.saving') : isEditing ? t('common.saveChanges') : t('herdForm.addHerd')}
               </button>
               <Link to="/herds" className="button-secondary">
-                Cancel
+                {t('common.cancel')}
               </Link>
             </div>
           </form>

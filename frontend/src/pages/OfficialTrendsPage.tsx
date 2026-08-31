@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { useTranslation } from 'react-i18next'
 
 import { apiClient } from '../api/apiClient'
 import AlertComponent from '../components/Alert'
@@ -27,6 +28,7 @@ const SEVERITY_ORDER = ['URGENT', 'HIGH', 'MEDIUM', 'LOW', 'UNKNOWN']
  * handful of readable charts, not an overloaded analytics suite.
  */
 export default function OfficialTrendsPage() {
+  const { t } = useTranslation()
   const [trends, setTrends] = useState<TrendsData | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -39,7 +41,7 @@ export default function OfficialTrendsPage() {
         if (!cancelled) setTrends(data)
       })
       .catch(() => {
-        if (!cancelled) setError('Could not load trends. Please check your connection and try again.')
+        if (!cancelled) setError(t('officialTrends.loadError'))
       })
       .finally(() => {
         if (!cancelled) setLoading(false)
@@ -47,16 +49,16 @@ export default function OfficialTrendsPage() {
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [t])
 
   return (
     <div className="page">
       <PageHeader
-        title="Trends & analytics"
-        description={trends ? `Community-level patterns over the last ${trends.window_days} days.` : undefined}
+        title={t('officialTrends.heading')}
+        description={trends ? t('officialTrends.description', { days: trends.window_days }) : undefined}
       />
 
-      {loading && <p className="loading-text">Loading…</p>}
+      {loading && <p className="loading-text">{t('common.loading')}</p>}
       {error && <AlertComponent variant="error">{error}</AlertComponent>}
 
       {trends && (
@@ -64,10 +66,10 @@ export default function OfficialTrendsPage() {
           <Card>
             <h2 className="section-heading">
               <Icon name="trendingUp" size={17} />
-              Reports over time
+              {t('officialTrends.reportsOverTimeHeading')}
             </h2>
             {trends.reports_over_time.every((d) => d.count === 0) ? (
-              <p className="section-hint">No reports in this window yet.</p>
+              <p className="section-hint">{t('officialTrends.noReportsWindow')}</p>
             ) : (
               <TimeSeriesChart data={trends.reports_over_time} />
             )}
@@ -77,17 +79,17 @@ export default function OfficialTrendsPage() {
             <Card>
               <h2 className="section-heading">
                 <Icon name="alertTriangle" size={17} />
-                Severity distribution
+                {t('officialTrends.severityHeading')}
               </h2>
               {trends.severity_distribution.length === 0 ? (
-                <p className="section-hint">No reports in this window yet.</p>
+                <p className="section-hint">{t('officialTrends.noReportsWindow')}</p>
               ) : (
                 <BarList
                   items={[...trends.severity_distribution]
                     .sort((a, b) => SEVERITY_ORDER.indexOf(a.level) - SEVERITY_ORDER.indexOf(b.level))
                     .map((s) => ({
                       key: s.level,
-                      label: s.level === 'UNKNOWN' ? 'Not evaluated' : s.level,
+                      label: s.level === 'UNKNOWN' ? t('officialTrends.notEvaluated') : s.level,
                       value: s.count,
                       color: SEVERITY_COLOR[s.level] ?? SEVERITY_COLOR.UNKNOWN,
                     }))}
@@ -98,10 +100,10 @@ export default function OfficialTrendsPage() {
             <Card>
               <h2 className="section-heading">
                 <Icon name="animal" size={17} />
-                Animal types affected
+                {t('officialTrends.animalTypesHeading')}
               </h2>
               {trends.animal_type_distribution.length === 0 ? (
-                <p className="section-hint">No reports in this window yet.</p>
+                <p className="section-hint">{t('officialTrends.noReportsWindow')}</p>
               ) : (
                 <BarList
                   items={[...trends.animal_type_distribution]
@@ -115,10 +117,10 @@ export default function OfficialTrendsPage() {
           <Card>
             <h2 className="section-heading">
               <Icon name="activity" size={17} />
-              Top reported symptoms
+              {t('officialTrends.topSymptomsHeading')}
             </h2>
             {trends.top_symptoms.length === 0 ? (
-              <p className="section-hint">No symptoms reported in this window yet.</p>
+              <p className="section-hint">{t('officialTrends.noSymptomsWindow')}</p>
             ) : (
               <BarList items={trends.top_symptoms.map((s) => ({ key: s.code, label: s.code, value: s.count }))} />
             )}
@@ -127,36 +129,33 @@ export default function OfficialTrendsPage() {
           <Card>
             <h2 className="section-heading">
               <Icon name="mapPin" size={17} />
-              By location
+              {t('officialTrends.byLocationHeading')}
             </h2>
-            <p className="section-hint">
-              Grouped by the same village/district/state records used across the app — not a map, so
-              accuracy never depends on coordinates the reference data doesn&apos;t reliably have.
-            </p>
+            <p className="section-hint">{t('officialTrends.byLocationHint')}</p>
             {trends.location_distribution.length === 0 ? (
-              <EmptyState icon="mapPin" title="No location data yet" />
+              <EmptyState icon="mapPin" title={t('officialTrends.noLocationData')} />
             ) : (
               <div className="table-wrap">
                 <table className="data-table">
                   <thead>
                     <tr>
-                      <th>#</th>
-                      <th>Location</th>
-                      <th>Reports</th>
-                      <th>High / urgent</th>
+                      <th>{t('officialTrends.colRank')}</th>
+                      <th>{t('officialTrends.colLocation')}</th>
+                      <th>{t('officialTrends.colReports')}</th>
+                      <th>{t('officialTrends.colHighUrgent')}</th>
                     </tr>
                   </thead>
                   <tbody>
                     {trends.location_distribution.map((lc, i) => (
                       <tr key={lc.location.id}>
-                        <td data-label="#">
+                        <td data-label={t('officialTrends.colRank')}>
                           <span className="location-rank">{i + 1}</span>
                         </td>
-                        <td data-label="Location">
+                        <td data-label={t('officialTrends.colLocation')}>
                           {lc.location.village}, {lc.location.district}, {lc.location.state}
                         </td>
-                        <td data-label="Reports">{lc.report_count}</td>
-                        <td data-label="High / urgent">{lc.high_urgent_count}</td>
+                        <td data-label={t('officialTrends.colReports')}>{lc.report_count}</td>
+                        <td data-label={t('officialTrends.colHighUrgent')}>{lc.high_urgent_count}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -166,7 +165,7 @@ export default function OfficialTrendsPage() {
           </Card>
 
           <p className="page-footnote">
-            Looking for what&apos;s driving these numbers? <Link to="/official/alerts">Review active alerts</Link>.
+            {t('officialTrends.footnotePrefix')} <Link to="/official/alerts">{t('officialTrends.reviewAlerts')}</Link>.
           </p>
         </>
       )}

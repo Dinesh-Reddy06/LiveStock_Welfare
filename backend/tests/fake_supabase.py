@@ -24,8 +24,9 @@ def _now() -> str:
 
 
 class FakeResult:
-    def __init__(self, data):
+    def __init__(self, data, count=None):
         self.data = data
+        self.count = count
 
 
 class _Query:
@@ -40,11 +41,13 @@ class _Query:
         self._order_col = None
         self._order_desc = False
         self._limit = None
+        self._count_mode = None
 
     # -- filter builders ---------------------------------------------------
-    def select(self, cols="*"):
+    def select(self, cols="*", count=None):
         self._op = self._op or "select"
         self._select_cols = cols
+        self._count_mode = count
         return self
 
     def insert(self, payload):
@@ -132,6 +135,21 @@ class _Query:
                     new_row.setdefault("uploaded_at", _now())
                 if self._table in ("case_updates", "symptoms", "locations", "animals", "herds", "profiles"):
                     new_row.setdefault("created_at", _now())
+                if self._table in ("vaccination_records", "treatment_records", "facilities"):
+                    new_row.setdefault("created_at", _now())
+                if self._table == "diagnostic_referrals":
+                    new_row.setdefault("status", "REQUESTED")
+                    new_row.setdefault("requested_at", _now())
+                    new_row.setdefault("updated_at", _now())
+                if self._table == "case_escalations":
+                    new_row.setdefault("status", "OPEN")
+                    new_row.setdefault("created_at", _now())
+                    new_row.setdefault("updated_at", _now())
+                if self._table == "notifications":
+                    new_row.setdefault("is_read", False)
+                    new_row.setdefault("created_at", _now())
+                    new_row.setdefault("related_report_id", None)
+                    new_row.setdefault("related_alert_id", None)
                 table_rows.append(new_row)
                 inserted.append(deepcopy(new_row))
             return FakeResult(inserted)
@@ -177,12 +195,14 @@ class _Query:
         if self._order_col:
             matched.sort(key=lambda r: r.get(self._order_col) or "", reverse=self._order_desc)
 
+        total_count = len(matched) if self._count_mode == "exact" else None
+
         if self._limit is not None:
             matched = matched[: self._limit]
 
         if self._single:
-            return FakeResult(matched[0] if matched else None)
-        return FakeResult(matched)
+            return FakeResult(matched[0] if matched else None, count=total_count)
+        return FakeResult(matched, count=total_count)
 
 
 class _StorageBucket:

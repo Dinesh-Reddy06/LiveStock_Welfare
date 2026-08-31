@@ -4,6 +4,8 @@ from typing import List, Literal, Optional
 from pydantic import BaseModel, Field, model_validator
 
 from app.models.animal import AnimalOut
+from app.models.diagnostics import DiagnosticReferralOut
+from app.models.escalation import CaseEscalationOut
 from app.models.herd import HerdOut
 from app.models.media import MediaOut
 from app.models.reference import LocationOut
@@ -136,6 +138,14 @@ class HealthReportDetail(BaseModel):
     assigned_vet_id: Optional[str] = None
     media: List[MediaOut] = Field(default_factory=list)
     case_updates: List[CaseUpdateOut] = Field(default_factory=list)
+    # MAJOR PHASE 1: diagnostic referrals and escalations for this case,
+    # visible to every authorized viewer (reporter, assigned vet, any
+    # para-vet who can view the case) — the same "one connected system"
+    # detail view now also carries this context, rather than requiring a
+    # separate fetch. Empty lists are the common case; most reports never
+    # need either.
+    diagnostic_referrals: List[DiagnosticReferralOut] = Field(default_factory=list)
+    escalations: List[CaseEscalationOut] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
 
@@ -146,3 +156,14 @@ class CaseStatusUpdate(BaseModel):
 
     status: Literal["INVESTIGATING", "RESOLVED"]
     notes: Optional[str] = Field(default=None, max_length=1000)
+
+
+class FieldVisitNoteCreate(BaseModel):
+    """POST /para-vet/cases/{report_id}/field-visit payload — a para-vet's
+    field observation/follow-up note. Recorded as a `case_updates` row with
+    status FIELD_VISIT (a value the schema's case_updates_status_check
+    already allowed, alongside the four health_reports.status values) —
+    it never changes the report's own `status`, only adds to its audit
+    trail. See app/services/health_report_service.py:add_field_visit_note."""
+
+    notes: str = Field(min_length=1, max_length=1000)

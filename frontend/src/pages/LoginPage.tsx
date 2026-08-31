@@ -1,11 +1,13 @@
 import { type FormEvent, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
+import { useTranslation } from 'react-i18next'
 
 import Alert from '../components/Alert'
 import AuthShell from '../components/AuthShell'
 import { useAuth } from '../context/AuthContext'
 
 export default function LoginPage() {
+  const { t } = useTranslation()
   const { signIn } = useAuth()
   const navigate = useNavigate()
   const [email, setEmail] = useState('')
@@ -23,17 +25,17 @@ export default function LoginPage() {
       // /vet/cases and a farmer to /dashboard.
       navigate('/')
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Login failed. Please try again.')
+      setError(err instanceof Error ? err.message : t('auth.login.failed'))
     } finally {
       setSubmitting(false)
     }
   }
 
   return (
-    <AuthShell title="Log in" subtitle="Welcome back — check on your animals and herds.">
+    <AuthShell title={t('auth.login.title')} subtitle={t('auth.login.subtitle')}>
       <form onSubmit={handleSubmit} className="form">
         <label>
-          Email
+          {t('auth.login.email')}
           <input
             type="email"
             value={email}
@@ -43,7 +45,7 @@ export default function LoginPage() {
           />
         </label>
         <label>
-          Password
+          {t('auth.login.password')}
           <input
             type="password"
             value={password}
@@ -54,11 +56,11 @@ export default function LoginPage() {
         </label>
         {error && <Alert variant="error">{error}</Alert>}
         <button type="submit" disabled={submitting}>
-          {submitting ? 'Logging in…' : 'Log in'}
+          {submitting ? t('auth.login.submitting') : t('auth.login.submit')}
         </button>
       </form>
       <p className="auth-switch">
-        New here? <Link to="/signup">Create an account</Link>
+        {t('auth.login.newHere')} <Link to="/signup">{t('auth.login.createAccount')}</Link>
       </p>
     </AuthShell>
   )

@@ -1,15 +1,17 @@
 import { type ChangeEvent, useCallback, useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
+import { useTranslation } from 'react-i18next'
 
 import { apiClient, ApiError } from '../api/apiClient'
 import Alert from '../components/Alert'
 import { Badge } from '../components/Badge'
 import Card from '../components/Card'
+import EnvironmentalContextCard from '../components/EnvironmentalContextCard'
 import Icon from '../components/Icon'
 import RiskBadge from '../components/RiskBadge'
 import UrgencyBadge from '../components/UrgencyBadge'
 import type { AlertDetail, AlertStatus, TriageLevel } from '../types'
-import { ALERT_STATUS_LABEL, ALERT_STATUS_TONE, ALERT_TYPE_ICON, ALERT_TYPE_LABEL, formatDateTime } from '../utils/alertMeta'
+import { ALERT_STATUS_TONE, ALERT_TYPE_ICON, alertStatusLabel, alertTypeLabel, formatDateTime } from '../utils/alertMeta'
 
 const STATUS_OPTIONS: AlertStatus[] = ['ACTIVE', 'INVESTIGATING', 'RESOLVED']
 
@@ -20,6 +22,7 @@ const STATUS_OPTIONS: AlertStatus[] = ['ACTIVE', 'INVESTIGATING', 'RESOLVED']
  * see ContributingReportSummary) and status management.
  */
 export default function OfficialAlertDetailPage() {
+  const { t } = useTranslation()
   const { alertId } = useParams<{ alertId: string }>()
 
   const [detail, setDetail] = useState<AlertDetail | null>(null)
@@ -35,11 +38,11 @@ export default function OfficialAlertDetailPage() {
       setDetail(loaded)
       setError(null)
     } catch {
-      setError('Could not load this alert. It may not exist.')
+      setError(t('officialAlertDetail.loadError'))
     } finally {
       setLoading(false)
     }
-  }, [alertId])
+  }, [alertId, t])
 
   useEffect(() => {
     void load()
@@ -54,28 +57,28 @@ export default function OfficialAlertDetailPage() {
       const updated = await apiClient.put<AlertDetail>(`/official/alerts/${alertId}/status`, { status })
       setDetail(updated)
     } catch (err) {
-      setStatusError(err instanceof ApiError ? String(err.detail ?? err.message) : 'Could not update alert status.')
+      setStatusError(err instanceof ApiError ? String(err.detail ?? err.message) : t('officialAlertDetail.statusUpdateFailed'))
     } finally {
       setUpdatingStatus(false)
     }
   }
 
-  if (loading) return <p className="loading-text">Loading…</p>
-  if (error || !detail) return <Alert variant="error">{error ?? 'Alert not found.'}</Alert>
+  if (loading) return <p className="loading-text">{t('common.loading')}</p>
+  if (error || !detail) return <Alert variant="error">{error ?? t('officialAlertDetail.notFound')}</Alert>
 
   return (
     <div className="page page-narrow">
       <div>
         <Link to="/official/alerts" className="icon-link">
           <Icon name="arrowLeft" size={14} />
-          Back to alerts
+          {t('officialAlertDetail.backToAlerts')}
         </Link>
         <h1 style={{ marginTop: '0.6rem' }}>
-          <Icon name={ALERT_TYPE_ICON[detail.alert_type]} size={20} /> {ALERT_TYPE_LABEL[detail.alert_type]}
+          <Icon name={ALERT_TYPE_ICON[detail.alert_type]} size={20} /> {alertTypeLabel(t, detail.alert_type)}
         </h1>
         <div className="severity-card-top" style={{ marginTop: '0.4rem' }}>
           <RiskBadge level={detail.risk_level} size="lg" />
-          <Badge tone={ALERT_STATUS_TONE[detail.status]}>{ALERT_STATUS_LABEL[detail.status]}</Badge>
+          <Badge tone={ALERT_STATUS_TONE[detail.status]}>{alertStatusLabel(t, detail.status)}</Badge>
         </div>
       </div>
 
@@ -89,7 +92,7 @@ export default function OfficialAlertDetailPage() {
       <Card>
         <h2 className="section-heading">
           <Icon name="info" size={17} />
-          What was detected, and why
+          {t('officialAlertDetail.whatAndWhyHeading')}
         </h2>
         <p>{detail.description}</p>
         <ul className="reasons-list" style={{ marginTop: '0.5rem' }}>
@@ -102,84 +105,82 @@ export default function OfficialAlertDetailPage() {
         </ul>
         <div className="alert-window-row">
           <div className="alert-window-item">
-            <span className="alert-window-item-label">Reports involved</span>
+            <span className="alert-window-item-label">{t('officialAlertDetail.reportsInvolved')}</span>
             <span className="alert-window-item-value">{detail.report_count}</span>
           </div>
           <div className="alert-window-item">
-            <span className="alert-window-item-label">Risk score</span>
+            <span className="alert-window-item-label">{t('officialAlertDetail.riskScore')}</span>
             <span className="alert-window-item-value">{detail.risk_score.toFixed(0)} / 100</span>
           </div>
           {detail.window_start && (
             <div className="alert-window-item">
-              <span className="alert-window-item-label">Earliest report</span>
+              <span className="alert-window-item-label">{t('officialAlertDetail.earliestReport')}</span>
               <span className="alert-window-item-value">{formatDateTime(detail.window_start)}</span>
             </div>
           )}
           {detail.window_end && (
             <div className="alert-window-item">
-              <span className="alert-window-item-label">Latest report</span>
+              <span className="alert-window-item-label">{t('officialAlertDetail.latestReport')}</span>
               <span className="alert-window-item-value">{formatDateTime(detail.window_end)}</span>
             </div>
           )}
         </div>
       </Card>
 
+      <EnvironmentalContextCard endpoint={`/official/alerts/${detail.id}/weather`} />
+
       <Card>
         <h2 className="section-heading">
           <Icon name="checkCircle" size={17} />
-          Manage this alert
+          {t('officialAlertDetail.manageHeading')}
         </h2>
         {statusError && <Alert variant="error">{statusError}</Alert>}
         <div className="alert-status-form">
           <label htmlFor="alert-status-select" className="section-hint" style={{ margin: 0 }}>
-            Status
+            {t('officialAlertDetail.statusLabel')}
           </label>
           <select id="alert-status-select" value={detail.status} onChange={(e) => void handleStatusChange(e)} disabled={updatingStatus}>
             {STATUS_OPTIONS.map((status) => (
               <option key={status} value={status}>
-                {ALERT_STATUS_LABEL[status]}
+                {alertStatusLabel(t, status)}
               </option>
             ))}
           </select>
         </div>
         <p className="section-hint" style={{ marginTop: '0.5rem' }}>
-          Mark &quot;Investigating&quot; once someone is looking into this, or &quot;Resolved&quot; once it no
-          longer needs attention. A resolved alert won&apos;t block a fresh alert if the same pattern
-          reappears later.
+          {t('officialAlertDetail.statusHint')}
         </p>
       </Card>
 
       <Card>
         <h2 className="section-heading">
           <Icon name="report" size={17} />
-          Contributing reports
+          {t('officialAlertDetail.contributingReportsHeading')}
         </h2>
-        <p className="section-hint">
-          Community-level view only — individual reporter names and contact details are not shown here.
-        </p>
+        <p className="section-hint">{t('officialAlertDetail.contributingReportsHint')}</p>
         <div className="table-wrap">
           <table className="data-table">
             <thead>
               <tr>
-                <th>Animal type</th>
-                <th>Affected</th>
-                <th>Deaths</th>
-                <th>Triage level</th>
-                <th>Trend</th>
-                <th>Reported</th>
+                <th>{t('officialAlertDetail.colAnimalType')}</th>
+                <th>{t('officialAlertDetail.colAffected')}</th>
+                <th>{t('officialAlertDetail.colDeaths')}</th>
+                <th>{t('officialAlertDetail.colTriageLevel')}</th>
+                <th>{t('officialAlertDetail.colTrend')}</th>
+                <th>{t('officialAlertDetail.colReported')}</th>
               </tr>
             </thead>
             <tbody>
               {detail.contributing_reports.map((r) => (
                 <tr key={r.id}>
-                  <td data-label="Animal type">{r.animal_type}</td>
-                  <td data-label="Affected">{r.affected_count}</td>
-                  <td data-label="Deaths">{r.death_count}</td>
-                  <td data-label="Triage level">
+                  <td data-label={t('officialAlertDetail.colAnimalType')}>{r.animal_type}</td>
+                  <td data-label={t('officialAlertDetail.colAffected')}>{r.affected_count}</td>
+                  <td data-label={t('officialAlertDetail.colDeaths')}>{r.death_count}</td>
+                  <td data-label={t('officialAlertDetail.colTriageLevel')}>
                     {r.triage_level ? <UrgencyBadge level={r.triage_level as TriageLevel} /> : '—'}
                   </td>
-                  <td data-label="Trend">{r.condition_trend ?? '—'}</td>
-                  <td data-label="Reported">{formatDateTime(r.created_at)}</td>
+                  <td data-label={t('officialAlertDetail.colTrend')}>{r.condition_trend ?? '—'}</td>
+                  <td data-label={t('officialAlertDetail.colReported')}>{formatDateTime(r.created_at)}</td>
                 </tr>
               ))}
             </tbody>

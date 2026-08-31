@@ -6,7 +6,8 @@ import type { Role } from '../types'
 // bouncing between them in a redirect loop.
 export function roleHomePath(role: Role | undefined): string {
   if (role === 'VETERINARIAN') return '/vet/cases'
-  if (role === 'FARMER' || role === 'FIELD_WORKER') return '/dashboard'
+  if (role === 'PARA_VET') return '/para-vet/cases'
+  if (role === 'FARMER') return '/dashboard'
   if (role === 'OFFICIAL') return '/official/dashboard'
   return '/no-access'
 }

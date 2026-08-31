@@ -11,7 +11,7 @@ from pydantic import ValidationError
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
-from app.models.profile import Profile, ProfileCreate, ProfileUpdate  # noqa: E402
+from app.models.profile import VALID_ROLES, Profile, ProfileCreate, ProfileUpdate  # noqa: E402
 
 
 class ProfileCreateTests(unittest.TestCase):
@@ -35,6 +35,17 @@ class ProfileCreateTests(unittest.TestCase):
     def test_too_short_phone_number_rejected(self):
         with self.assertRaises(ValidationError):
             ProfileCreate(full_name="Asha Devi", role="FARMER", phone_number="123")
+
+    def test_para_vet_is_a_valid_role(self):
+        # MAJOR PHASE 1, section A: PARA_VET added to the role check
+        # constraint/VALID_ROLES tuple alongside the four existing roles.
+        self.assertIn("PARA_VET", VALID_ROLES)
+        profile = ProfileCreate(full_name="Ravi Kumar", role="PARA_VET")
+        self.assertEqual(profile.role, "PARA_VET")
+
+    def test_unknown_role_still_rejected(self):
+        with self.assertRaises(ValidationError):
+            ProfileCreate(full_name="Asha Devi", role="SUPERVET")
 
 
 class ProfileUpdateTests(unittest.TestCase):

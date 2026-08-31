@@ -88,3 +88,36 @@ def delete_animal(owner_id: str, animal_id: str) -> None:
     get_animal(owner_id, animal_id)
     supabase = get_supabase_admin()
     supabase.table("animals").delete().eq("id", animal_id).eq("owner_id", owner_id).execute()
+
+
+# ---------------------------------------------------------------------------
+# MAJOR PHASE 1: professional (vet/para-vet) read access, on top of the
+# owner-only access above. A veterinarian or para-vet reviewing an animal's
+# health history is not restricted to animals they happen to own (they own
+# none) — see the module docstring's "farmers can only access their own
+# livestock" note, which still holds for FARMER callers here.
+# OFFICIAL is deliberately excluded: officials work at aggregate/district
+# surveillance level only, never individual animal records.
+# ---------------------------------------------------------------------------
+
+_PROFESSIONAL_ROLES = ("VETERINARIAN", "PARA_VET")
+
+
+def get_animal_for_viewer(viewer_role: str, viewer_id: str, animal_id: str) -> AnimalOut:
+    supabase = get_supabase_admin()
+    result = supabase.table("animals").select("*").eq("id", animal_id).maybe_single().execute()
+    if not result or not result.data:
+        raise AnimalNotFoundError(animal_id)
+    animal = AnimalOut(**result.data)
+    if viewer_role == "FARMER":
+        if animal.owner_id != viewer_id:
+            raise AnimalNotFoundError(animal_id)
+    elif viewer_role not in _PROFESSIONAL_ROLES:
+        raise AnimalNotFoundError(animal_id)
+    return animal
+
+
+def animal_exists(animal_id: str) -> bool:
+    supabase = get_supabase_admin()
+    result = supabase.table("animals").select("id").eq("id", animal_id).maybe_single().execute()
+    return bool(result and result.data)

@@ -25,10 +25,13 @@ sys.path.insert(0, "/tmp/pystubs")  # stub `supabase` package for import-only
 from tests.fake_supabase import FakeSupabase  # noqa: E402
 
 from app.models.health_report import HealthReportCreate  # noqa: E402
-from app.services import health_report_service, official_service, surveillance_engine  # noqa: E402
+from app.services import geo_service, health_report_service, official_service, surveillance_engine  # noqa: E402
 from app.services.official_service import OfficialError  # noqa: E402
 
-_MODULES_USING_SUPABASE_ADMIN = [health_report_service, official_service, surveillance_engine]
+# geo_service is included because official_service (Phase 6) now calls into
+# it for jurisdiction-scoping — see the comment on the equivalent list in
+# test_vet_case_management.py.
+_MODULES_USING_SUPABASE_ADMIN = [health_report_service, official_service, surveillance_engine, geo_service]
 
 LOC_A = "loc-a"  # symptom cluster
 LOC_B = "loc-b"  # high mortality
@@ -271,7 +274,17 @@ class SurveillanceEngineTestCase(unittest.TestCase):
         self.assertIsNotNone(response.id)
 
 
+OFFICIAL = "official-1"  # unscoped throughout this class -- no jurisdiction rows seeded
+
+
 class OfficialServiceTestCase(unittest.TestCase):
+    """Unscoped throughout (OFFICIAL has zero official_jurisdictions rows in
+    every test here) -- this doubles as coverage of the Phase 6
+    compatibility fallback: an official with no configured jurisdiction
+    keeps seeing everything, exactly like before that phase shipped. Actual
+    jurisdiction *scoping/enforcement* is covered separately in
+    test_geo_routing.py."""
+
     def setUp(self):
         self.fake = FakeSupabase()
         _seed_locations(self.fake)
@@ -287,7 +300,7 @@ class OfficialServiceTestCase(unittest.TestCase):
         _seed_report(self.fake, "d1", LOC_D, days_ago=1, triage_level="URGENT")
         _seed_report(self.fake, "d2", LOC_D, days_ago=1, triage_level="LOW")
         self.fake.tables["health_reports"][1]["status"] = "UNDER_REVIEW"
-        summary = official_service.get_dashboard_summary()
+        summary = official_service.get_dashboard_summary(OFFICIAL)
         self.assertEqual(summary.total_reports, 2)
         self.assertEqual(summary.recent_reports_7d, 2)
         self.assertEqual(summary.active_cases, 1)
@@ -300,7 +313,7 @@ class OfficialServiceTestCase(unittest.TestCase):
             _seed_report(self.fake, f"n{i}", LOC_B, days_ago=1, death_count=2, affected_count=5)
         surveillance_engine.run_detection(location_id=LOC_A)
         surveillance_engine.run_detection(location_id=LOC_B)
-        summary = official_service.get_dashboard_summary()
+        summary = official_service.get_dashboard_summary(OFFICIAL)
         self.assertGreaterEqual(len(summary.recent_alerts), 1)
         for item in summary.recent_alerts:
             self.assertFalse(hasattr(item, "reporter"))
@@ -310,8 +323,8 @@ class OfficialServiceTestCase(unittest.TestCase):
         for i in range(3):
             _seed_report(self.fake, f"c{i}", LOC_A, days_ago=1, symptom_ids=["s-fever"])
         surveillance_engine.run_detection(location_id=LOC_A)
-        active = official_service.list_alerts(status="ACTIVE")
-        resolved = official_service.list_alerts(status="RESOLVED")
+        active = official_service.list_alerts(OFFICIAL, status="ACTIVE")
+        resolved = official_service.list_alerts(OFFICIAL, status="RESOLVED")
         self.assertGreaterEqual(len(active), 1)
         self.assertTrue(all(a.status == "ACTIVE" for a in active))
         self.assertEqual(len(resolved), 0)
@@ -321,7 +334,7 @@ class OfficialServiceTestCase(unittest.TestCase):
             _seed_report(self.fake, f"c{i}", LOC_A, days_ago=1, symptom_ids=["s-fever"])
         surveillance_engine.run_detection(location_id=LOC_A)
         alert_id = self.fake.tables["alerts"][0]["id"]
-        detail = official_service.get_alert_detail(alert_id)
+        detail = official_service.get_alert_detail(OFFICIAL, alert_id)
         self.assertEqual(len(detail.contributing_reports), 3)
         for r in detail.contributing_reports:
             self.assertFalse(hasattr(r, "reporter_id"))
@@ -331,7 +344,7 @@ class OfficialServiceTestCase(unittest.TestCase):
 
     def test_get_alert_detail_not_found(self):
         with self.assertRaises(OfficialError) as ctx:
-            official_service.get_alert_detail("nonexistent")
+            official_service.get_alert_detail(OFFICIAL, "nonexistent")
         self.assertEqual(ctx.exception.status_code, 404)
 
     def test_update_alert_status_success(self):
@@ -339,7 +352,7 @@ class OfficialServiceTestCase(unittest.TestCase):
             _seed_report(self.fake, f"c{i}", LOC_A, days_ago=1, symptom_ids=["s-fever"])
         surveillance_engine.run_detection(location_id=LOC_A)
         alert_id = self.fake.tables["alerts"][0]["id"]
-        detail = official_service.update_alert_status(alert_id, "INVESTIGATING")
+        detail = official_service.update_alert_status(OFFICIAL, alert_id, "INVESTIGATING")
         self.assertEqual(detail.status, "INVESTIGATING")
 
     def test_update_alert_status_rejects_invalid_value(self):
@@ -348,12 +361,12 @@ class OfficialServiceTestCase(unittest.TestCase):
         surveillance_engine.run_detection(location_id=LOC_A)
         alert_id = self.fake.tables["alerts"][0]["id"]
         with self.assertRaises(OfficialError) as ctx:
-            official_service.update_alert_status(alert_id, "BOGUS")
+            official_service.update_alert_status(OFFICIAL, alert_id, "BOGUS")
         self.assertEqual(ctx.exception.status_code, 422)
 
     def test_update_alert_status_not_found(self):
         with self.assertRaises(OfficialError) as ctx:
-            official_service.update_alert_status("nonexistent", "RESOLVED")
+            official_service.update_alert_status(OFFICIAL, "nonexistent", "RESOLVED")
         self.assertEqual(ctx.exception.status_code, 404)
 
     def test_recompute_all_alerts_scans_every_location(self):
@@ -361,7 +374,7 @@ class OfficialServiceTestCase(unittest.TestCase):
             _seed_report(self.fake, f"c{i}", LOC_A, days_ago=1, symptom_ids=["s-fever"])
         for i in range(3):
             _seed_report(self.fake, f"n{i}", LOC_B, days_ago=1, death_count=2, affected_count=5)
-        items = official_service.recompute_all_alerts()
+        items = official_service.recompute_all_alerts(OFFICIAL)
         locations_touched = {item.location.id for item in items if item.location}
         self.assertIn(LOC_A, locations_touched)
         self.assertIn(LOC_B, locations_touched)
@@ -371,7 +384,7 @@ class OfficialServiceTestCase(unittest.TestCase):
                      animal_type="CATTLE")
         _seed_report(self.fake, "t2", LOC_A, days_ago=2, symptom_ids=["s-fever", "s-cough"], triage_level="LOW",
                      animal_type="GOAT")
-        trends = official_service.get_trends()
+        trends = official_service.get_trends(OFFICIAL)
         self.assertEqual(sum(d.count for d in trends.reports_over_time), 2)
         # The series is zero-filled across the whole window (not just days
         # that had a report) so the Trends chart reads as a real day-by-day
@@ -394,7 +407,7 @@ class OfficialServiceTestCase(unittest.TestCase):
         self.assertEqual(loc_map.get(LOC_A), 2)
 
     def test_trends_reports_over_time_zero_filled_with_no_reports(self):
-        trends = official_service.get_trends()
+        trends = official_service.get_trends(OFFICIAL)
         self.assertEqual(len(trends.reports_over_time), trends.window_days + 1)
         self.assertTrue(all(d.count == 0 for d in trends.reports_over_time))
 

@@ -1,0 +1,193 @@
+import { type FormEvent, useCallback, useEffect, useState } from 'react'
+import { Link, useParams } from 'react-router-dom'
+import { useTranslation } from 'react-i18next'
+
+import { apiClient, ApiError } from '../api/apiClient'
+import Alert from '../components/Alert'
+import { AnimalTypeBadge, Badge } from '../components/Badge'
+import Card from '../components/Card'
+import CaseTimeline from '../components/CaseTimeline'
+import DiagnosticsEscalationCard from '../components/DiagnosticsEscalationCard'
+import EnvironmentalContextCard from '../components/EnvironmentalContextCard'
+import Icon from '../components/Icon'
+import MediaGallery from '../components/MediaGallery'
+import UrgencyBadge from '../components/UrgencyBadge'
+import type { HealthReportDetail } from '../types'
+import { STATUS_BADGE_TONE, statusLabel } from '../utils/caseStatus'
+
+/** A para-veterinary worker's read/support view of a single case (MAJOR
+ * PHASE 1, section A): the same shared GET /health-reports/{id} data as the
+ * farmer's and veterinarian's own views (field-level access decided
+ * server-side — see health_report_service._can_view's PARA_VET branch), but
+ * with a dedicated action a vet/farmer view doesn't have — adding a
+ * field-visit note — and none of the veterinarian-only actions (claim,
+ * resolve, request diagnostics, escalate). Diagnostics/escalation are still
+ * shown here, read-only, for the "one connected system" transparency the
+ * brief asks for. */
+export default function ParaVetCaseDetailPage() {
+  const { t } = useTranslation()
+  const { reportId } = useParams<{ reportId: string }>()
+
+  const [detail, setDetail] = useState<HealthReportDetail | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+
+  const [note, setNote] = useState('')
+  const [submittingNote, setSubmittingNote] = useState(false)
+  const [actionError, setActionError] = useState<string | null>(null)
+
+  const load = useCallback(async () => {
+    if (!reportId) return
+    try {
+      const loaded = await apiClient.get<HealthReportDetail>(`/health-reports/${reportId}`)
+      setDetail(loaded)
+      setError(null)
+    } catch {
+      setError(t('paraVetCaseDetail.loadError'))
+    } finally {
+      setLoading(false)
+    }
+  }, [reportId, t])
+
+  useEffect(() => {
+    void load()
+  }, [load])
+
+  async function handleAddNote(e: FormEvent) {
+    e.preventDefault()
+    if (!reportId || !note.trim()) return
+    setActionError(null)
+    setSubmittingNote(true)
+    try {
+      const updated = await apiClient.post<HealthReportDetail>(`/para-vet/cases/${reportId}/field-visit`, {
+        notes: note.trim(),
+      })
+      setDetail(updated)
+      setNote('')
+    } catch (err) {
+      setActionError(err instanceof ApiError ? String(err.detail ?? err.message) : t('paraVetCaseDetail.saveNoteFailed'))
+    } finally {
+      setSubmittingNote(false)
+    }
+  }
+
+  if (loading) return <p className="loading-text">{t('common.loading')}</p>
+  if (error || !detail) return <Alert variant="error">{error ?? t('paraVetCaseDetail.notFound')}</Alert>
+
+  const historyHref = detail.animal
+    ? `/animals/${detail.animal.id}/history`
+    : detail.herd
+      ? `/herds/${detail.herd.id}/history`
+      : null
+
+  return (
+    <div className="page page-narrow">
+      <div>
+        <Link to="/para-vet/cases" className="icon-link">
+          <Icon name="arrowLeft" size={14} />
+          {t('paraVetCaseDetail.backToCases')}
+        </Link>
+        <h1 style={{ marginTop: '0.6rem' }}>
+          {t('vetCaseDetail.caseHeading', { animalType: detail.animal_type, count: detail.affected_count })}
+          {detail.death_count > 0 ? t('vetCaseDetail.deathsSuffix', { count: detail.death_count }) : ''}
+        </h1>
+        <div className="severity-card-top" style={{ marginTop: '0.4rem' }}>
+          <UrgencyBadge level={detail.triage.triage_level} size="lg" />
+          <Badge tone={STATUS_BADGE_TONE[detail.status]}>{statusLabel(t, detail.status)}</Badge>
+        </div>
+      </div>
+
+      <Card>
+        <h2 className="section-heading">
+          <Icon name="user" size={17} />
+          {t('paraVetCaseDetail.reporterHeading')}
+        </h2>
+        <p>{detail.reporter.full_name}</p>
+        <p className="section-hint">
+          <Icon name="mapPin" size={13} /> {detail.location.village}, {detail.location.block ? `${detail.location.block}, ` : ''}
+          {detail.location.district}, {detail.location.state}
+        </p>
+      </Card>
+
+      {(detail.animal || detail.herd) && (
+        <Card>
+          <h2 className="section-heading">
+            <Icon name="animal" size={17} />
+            {detail.animal ? t('paraVetCaseDetail.animalRecordHeading') : t('paraVetCaseDetail.herdRecordHeading')}
+          </h2>
+          {detail.animal && (
+            <p>
+              {detail.animal.name_or_tag || t('common.unnamed')} <AnimalTypeBadge type={detail.animal.animal_type} />
+            </p>
+          )}
+          {detail.herd && (
+            <p>
+              {detail.herd.herd_name || t('paraVetCaseDetail.unnamedHerd')} <AnimalTypeBadge type={detail.herd.animal_type} /> —{' '}
+              {t('paraVetCaseDetail.totalAnimals', { count: detail.herd.total_count })}
+            </p>
+          )}
+          {historyHref && (
+            <Link to={historyHref} className="icon-link">
+              <Icon name="activity" size={14} />
+              {t('paraVetCaseDetail.viewHistoryAndRecord')}
+            </Link>
+          )}
+        </Card>
+      )}
+
+      <Card>
+        <h2 className="section-heading">
+          <Icon name="activity" size={17} />
+          {t('paraVetCaseDetail.evaluationHeading')}
+        </h2>
+        <p className="section-hint">
+          {t('paraVetCaseDetail.symptomsReported', {
+            symptoms: detail.symptoms.length > 0 ? detail.symptoms.join(', ') : t('paraVetCaseDetail.noSymptomsRecorded'),
+          })}
+        </p>
+        {detail.condition_trend && (
+          <p className="section-hint">{t('paraVetCaseDetail.conditionTrendLabel', { trend: detail.condition_trend })}</p>
+        )}
+        {detail.description && <p>{detail.description}</p>}
+      </Card>
+
+      <EnvironmentalContextCard endpoint={`/health-reports/${detail.id}/weather`} />
+
+      <Card>
+        <h2 className="section-heading">
+          <Icon name="camera" size={17} />
+          {t('paraVetCaseDetail.photosHeading')}
+        </h2>
+        <MediaGallery media={detail.media} />
+      </Card>
+
+      <DiagnosticsEscalationCard report={detail} canManage={false} onUpdate={setDetail} />
+
+      <Card>
+        <h2 className="section-heading">
+          <Icon name="edit" size={17} />
+          {t('paraVetCaseDetail.addNoteHeading')}
+        </h2>
+        <p className="section-hint">{t('paraVetCaseDetail.addNoteHint')}</p>
+        <form onSubmit={(e) => void handleAddNote(e)} className="form">
+          <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={3} required />
+          <div className="form-actions">
+            <button type="submit" disabled={submittingNote || !note.trim()}>
+              <Icon name="checkCircle" size={16} />
+              {submittingNote ? t('common.saving') : t('paraVetCaseDetail.saveNote')}
+            </button>
+          </div>
+        </form>
+        {actionError && <Alert variant="error">{actionError}</Alert>}
+      </Card>
+
+      <Card>
+        <h2 className="section-heading">
+          <Icon name="clock" size={17} />
+          {t('paraVetCaseDetail.caseActivityHeading')}
+        </h2>
+        <CaseTimeline updates={detail.case_updates} />
+      </Card>
+    </div>
+  )
+}

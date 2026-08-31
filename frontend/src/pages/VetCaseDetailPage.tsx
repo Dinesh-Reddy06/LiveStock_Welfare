@@ -1,16 +1,19 @@
 import { type FormEvent, useCallback, useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
+import { useTranslation } from 'react-i18next'
 
 import { apiClient, ApiError } from '../api/apiClient'
 import Alert from '../components/Alert'
 import { AnimalTypeBadge, Badge } from '../components/Badge'
 import Card from '../components/Card'
 import CaseTimeline from '../components/CaseTimeline'
+import DiagnosticsEscalationCard from '../components/DiagnosticsEscalationCard'
+import EnvironmentalContextCard from '../components/EnvironmentalContextCard'
 import Icon from '../components/Icon'
 import MediaGallery from '../components/MediaGallery'
 import UrgencyBadge from '../components/UrgencyBadge'
 import type { HealthReportDetail } from '../types'
-import { STATUS_BADGE_TONE, STATUS_LABEL } from '../utils/caseStatus'
+import { STATUS_BADGE_TONE, statusLabel } from '../utils/caseStatus'
 
 /** Veterinarian's full review of a single case: report details, affected
  * animal/herd, symptoms, evaluation result and explanation, attached media,
@@ -20,6 +23,7 @@ import { STATUS_BADGE_TONE, STATUS_LABEL } from '../utils/caseStatus'
  * GET /health-reports/{id} endpoint (field-level access is decided
  * server-side per caller). */
 export default function VetCaseDetailPage() {
+  const { t } = useTranslation()
   const { reportId } = useParams<{ reportId: string }>()
 
   const [detail, setDetail] = useState<HealthReportDetail | null>(null)
@@ -38,11 +42,11 @@ export default function VetCaseDetailPage() {
       setDetail(loaded)
       setError(null)
     } catch {
-      setError('Could not load this case. It may not exist, or it may have been claimed by another veterinarian.')
+      setError(t('vetCaseDetail.loadError'))
     } finally {
       setLoading(false)
     }
-  }, [reportId])
+  }, [reportId, t])
 
   useEffect(() => {
     void load()
@@ -56,11 +60,7 @@ export default function VetCaseDetailPage() {
       const updated = await apiClient.post<HealthReportDetail>(`/vet/cases/${reportId}/claim`, {})
       setDetail(updated)
     } catch (err) {
-      setActionError(
-        err instanceof ApiError
-          ? String(err.detail ?? err.message)
-          : 'Could not claim this case — it may have just been claimed by another veterinarian.',
-      )
+      setActionError(err instanceof ApiError ? String(err.detail ?? err.message) : t('vetCaseDetail.claimFailed'))
     } finally {
       setClaiming(false)
     }
@@ -79,14 +79,14 @@ export default function VetCaseDetailPage() {
       setDetail(updated)
       setNotes('')
     } catch (err) {
-      setActionError(err instanceof ApiError ? String(err.detail ?? err.message) : 'Could not update case status.')
+      setActionError(err instanceof ApiError ? String(err.detail ?? err.message) : t('vetCaseDetail.statusUpdateFailed'))
     } finally {
       setUpdatingStatus(false)
     }
   }
 
-  if (loading) return <p className="loading-text">Loading…</p>
-  if (error || !detail) return <Alert variant="error">{error ?? 'Case not found.'}</Alert>
+  if (loading) return <p className="loading-text">{t('common.loading')}</p>
+  if (error || !detail) return <Alert variant="error">{error ?? t('vetCaseDetail.notFound')}</Alert>
 
   const isUnclaimed = detail.status === 'UNDER_REVIEW' && !detail.assigned_vet_id
   const isMine = Boolean(detail.assigned_vet_id) && detail.status !== 'RESOLVED'
@@ -96,15 +96,15 @@ export default function VetCaseDetailPage() {
       <div>
         <Link to="/vet/cases" className="icon-link">
           <Icon name="arrowLeft" size={14} />
-          Back to cases
+          {t('vetCaseDetail.backToCases')}
         </Link>
         <h1 style={{ marginTop: '0.6rem' }}>
-          {detail.animal_type} — {detail.affected_count} affected
-          {detail.death_count > 0 ? `, ${detail.death_count} death(s)` : ''}
+          {t('vetCaseDetail.caseHeading', { animalType: detail.animal_type, count: detail.affected_count })}
+          {detail.death_count > 0 ? t('vetCaseDetail.deathsSuffix', { count: detail.death_count }) : ''}
         </h1>
         <div className="severity-card-top" style={{ marginTop: '0.4rem' }}>
           <UrgencyBadge level={detail.triage.triage_level} size="lg" />
-          <Badge tone={STATUS_BADGE_TONE[detail.status]}>{STATUS_LABEL[detail.status]}</Badge>
+          <Badge tone={STATUS_BADGE_TONE[detail.status]}>{statusLabel(t, detail.status)}</Badge>
         </div>
       </div>
 
@@ -116,12 +116,12 @@ export default function VetCaseDetailPage() {
             <Icon name="stethoscope" size={22} />
           </div>
           <div className="vet-cta-body">
-            <h2>This case is unclaimed</h2>
-            <p>Claim it to begin handling it — you&apos;ll get access to the farmer&apos;s contact details.</p>
+            <h2>{t('vetCaseDetail.unclaimedTitle')}</h2>
+            <p>{t('vetCaseDetail.unclaimedBody')}</p>
           </div>
           <button type="button" onClick={() => void handleClaim()} disabled={claiming}>
             <Icon name="checkCircle" size={16} />
-            {claiming ? 'Claiming…' : 'Claim this case'}
+            {claiming ? t('common.claiming') : t('vetCaseDetail.claimThisCase')}
           </button>
         </Card>
       )}
@@ -129,7 +129,7 @@ export default function VetCaseDetailPage() {
       <Card>
         <h2 className="section-heading">
           <Icon name="user" size={17} />
-          Reporter
+          {t('vetCaseDetail.reporterHeading')}
         </h2>
         <p>{detail.reporter.full_name}</p>
         {detail.reporter.phone_number ? (
@@ -139,7 +139,7 @@ export default function VetCaseDetailPage() {
           </p>
         ) : (
           <p className="section-hint">
-            {isUnclaimed ? 'Contact number available once you claim this case.' : 'No phone number on file.'}
+            {isUnclaimed ? t('vetCaseDetail.contactAfterClaim') : t('vetCaseDetail.noPhoneOnFile')}
           </p>
         )}
         <p className="section-hint">
@@ -152,31 +152,42 @@ export default function VetCaseDetailPage() {
         <Card>
           <h2 className="section-heading">
             <Icon name="animal" size={17} />
-            {detail.animal ? 'Animal record' : 'Herd record'}
+            {detail.animal ? t('vetCaseDetail.animalRecordHeading') : t('vetCaseDetail.herdRecordHeading')}
           </h2>
           {detail.animal && (
             <p>
-              {detail.animal.name_or_tag || 'Unnamed'} <AnimalTypeBadge type={detail.animal.animal_type} />
+              {detail.animal.name_or_tag || t('common.unnamed')} <AnimalTypeBadge type={detail.animal.animal_type} />
             </p>
           )}
           {detail.herd && (
             <p>
-              {detail.herd.herd_name || 'Unnamed herd'} <AnimalTypeBadge type={detail.herd.animal_type} /> —{' '}
-              {detail.herd.total_count} animals total
+              {detail.herd.herd_name || t('vetCaseDetail.unnamedHerd')} <AnimalTypeBadge type={detail.herd.animal_type} /> —{' '}
+              {t('vetCaseDetail.totalAnimals', { count: detail.herd.total_count })}
             </p>
           )}
+          <Link
+            to={detail.animal ? `/animals/${detail.animal.id}/history` : `/herds/${detail.herd?.id}/history`}
+            className="icon-link"
+          >
+            <Icon name="activity" size={14} />
+            {t('vetCaseDetail.viewHistoryAndRecord')}
+          </Link>
         </Card>
       )}
 
       <Card>
         <h2 className="section-heading">
           <Icon name="activity" size={17} />
-          Symptoms &amp; evaluation
+          {t('vetCaseDetail.evaluationHeading')}
         </h2>
         <p className="section-hint">
-          Symptoms reported: {detail.symptoms.length > 0 ? detail.symptoms.join(', ') : 'none recorded'}
+          {t('vetCaseDetail.symptomsReported', {
+            symptoms: detail.symptoms.length > 0 ? detail.symptoms.join(', ') : t('vetCaseDetail.noSymptomsRecorded'),
+          })}
         </p>
-        {detail.condition_trend && <p className="section-hint">Condition trend: {detail.condition_trend}</p>}
+        {detail.condition_trend && (
+          <p className="section-hint">{t('vetCaseDetail.conditionTrendLabel', { trend: detail.condition_trend })}</p>
+        )}
         {detail.description && <p>{detail.description}</p>}
         <ul className="reasons-list" style={{ marginTop: '0.5rem' }}>
           {detail.triage.reasons.map((reason) => (
@@ -188,23 +199,27 @@ export default function VetCaseDetailPage() {
         </ul>
       </Card>
 
+      <EnvironmentalContextCard endpoint={`/health-reports/${detail.id}/weather`} />
+
       <Card>
         <h2 className="section-heading">
           <Icon name="camera" size={17} />
-          Photos &amp; videos
+          {t('vetCaseDetail.photosHeading')}
         </h2>
         <MediaGallery media={detail.media} />
       </Card>
+
+      <DiagnosticsEscalationCard report={detail} canManage={isMine} onUpdate={setDetail} />
 
       {isMine && (
         <Card>
           <h2 className="section-heading">
             <Icon name="checkCircle" size={17} />
-            Update case status
+            {t('vetCaseDetail.updateStatusHeading')}
           </h2>
           <form className="form">
             <label>
-              Notes (optional)
+              {t('vetCaseDetail.notesOptional')}
               <textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} />
             </label>
             <div className="form-actions">
@@ -215,7 +230,7 @@ export default function VetCaseDetailPage() {
                   disabled={updatingStatus}
                 >
                   <Icon name="checkCircle" size={16} />
-                  {updatingStatus ? 'Saving…' : 'Mark resolved'}
+                  {updatingStatus ? t('common.saving') : t('vetCaseDetail.markResolved')}
                 </button>
               )}
             </div>
@@ -226,7 +241,7 @@ export default function VetCaseDetailPage() {
       <Card>
         <h2 className="section-heading">
           <Icon name="clock" size={17} />
-          Case activity
+          {t('vetCaseDetail.caseActivityHeading')}
         </h2>
         <CaseTimeline updates={detail.case_updates} />
       </Card>

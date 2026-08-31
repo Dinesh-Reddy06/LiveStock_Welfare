@@ -10,6 +10,7 @@ import FarmerDashboard from './pages/FarmerDashboard'
 import FinishSetupPage from './pages/FinishSetupPage'
 import HerdFormPage from './pages/HerdFormPage'
 import HerdsListPage from './pages/HerdsListPage'
+import HistoryPage from './pages/HistoryPage'
 import LoginPage from './pages/LoginPage'
 import MyProfilePage from './pages/MyProfilePage'
 import MyReportsPage from './pages/MyReportsPage'
@@ -17,7 +18,11 @@ import NoAccessPage from './pages/NoAccessPage'
 import OfficialAlertDetailPage from './pages/OfficialAlertDetailPage'
 import OfficialAlertsPage from './pages/OfficialAlertsPage'
 import OfficialDashboardPage from './pages/OfficialDashboardPage'
+import OfficialEscalationDetailPage from './pages/OfficialEscalationDetailPage'
+import OfficialEscalationsPage from './pages/OfficialEscalationsPage'
 import OfficialTrendsPage from './pages/OfficialTrendsPage'
+import ParaVetCaseDetailPage from './pages/ParaVetCaseDetailPage'
+import ParaVetDashboardPage from './pages/ParaVetDashboardPage'
 import ReportDetailPage from './pages/ReportDetailPage'
 import ReportHealthIssue from './pages/ReportHealthIssue'
 import ReportResult from './pages/ReportResult'
@@ -26,9 +31,18 @@ import VetCaseDetailPage from './pages/VetCaseDetailPage'
 import VetDashboardPage from './pages/VetDashboardPage'
 import { roleHomePath } from './utils/roleHome'
 
-const _FARMER_LIKE = ['FARMER', 'FIELD_WORKER'] as const
+const _FARMER_LIKE = ['FARMER'] as const
 const _VET = ['VETERINARIAN'] as const
+const _PARA_VET = ['PARA_VET'] as const
 const _OFFICIAL = ['OFFICIAL'] as const
+// MAJOR PHASE 1, section B: the unified animal/herd history timeline is
+// read by a farmer (their own animals/herds) and by a veterinarian/para-vet
+// (professional access to any animal/herd) — but never by an official, who
+// only ever sees aggregate/non-identifying surveillance data (see
+// animal_service.get_animal_for_viewer's OFFICIAL-denied branch). A
+// dedicated allow-list, distinct from the three single-role groups above,
+// since this is the one route shared across exactly these roles.
+const _HISTORY_VIEWERS = ['FARMER', 'VETERINARIAN', 'PARA_VET'] as const
 
 // Role-aware landing spot for "/", used after login and for any unmatched
 // path — a veterinarian has no use for the farmer dashboard, and vice
@@ -69,10 +83,22 @@ export default function App() {
               <Route path="/vet/cases/:reportId" element={<VetCaseDetailPage />} />
             </Route>
 
+            <Route element={<RoleRoute allow={[..._PARA_VET]} />}>
+              <Route path="/para-vet/cases" element={<ParaVetDashboardPage />} />
+              <Route path="/para-vet/cases/:reportId" element={<ParaVetCaseDetailPage />} />
+            </Route>
+
+            <Route element={<RoleRoute allow={[..._HISTORY_VIEWERS]} />}>
+              <Route path="/animals/:animalId/history" element={<HistoryPage kind="animal" />} />
+              <Route path="/herds/:herdId/history" element={<HistoryPage kind="herd" />} />
+            </Route>
+
             <Route element={<RoleRoute allow={[..._OFFICIAL]} />}>
               <Route path="/official/dashboard" element={<OfficialDashboardPage />} />
               <Route path="/official/alerts" element={<OfficialAlertsPage />} />
               <Route path="/official/alerts/:alertId" element={<OfficialAlertDetailPage />} />
+              <Route path="/official/escalations" element={<OfficialEscalationsPage />} />
+              <Route path="/official/escalations/:escalationId" element={<OfficialEscalationDetailPage />} />
               <Route path="/official/trends" element={<OfficialTrendsPage />} />
             </Route>
 

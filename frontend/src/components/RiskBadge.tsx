@@ -1,3 +1,5 @@
+import { useTranslation } from 'react-i18next'
+
 import type { AlertRiskLevel } from '../types'
 import Icon, { type IconName } from './Icon'
 
@@ -19,22 +21,17 @@ const ICON: Record<AlertRiskLevel, IconName> = {
   HIGH: 'alertTriangle',
 }
 
-const LABEL: Record<AlertRiskLevel, string> = {
-  LOW: 'Low risk',
-  MEDIUM: 'Medium risk',
-  HIGH: 'High risk',
-}
-
 interface RiskBadgeProps {
   level: AlertRiskLevel
   size?: 'sm' | 'lg'
 }
 
 export default function RiskBadge({ level, size = 'sm' }: RiskBadgeProps) {
+  const { t } = useTranslation()
   return (
     <span className={`urgency-badge urgency-badge-${size}`} style={{ backgroundColor: COLOR[level] }}>
       <Icon name={ICON[level]} size={size === 'lg' ? 18 : 14} />
-      {LABEL[level]}
+      {t(`riskLevel.${level}`)}
     </span>
   )
 }

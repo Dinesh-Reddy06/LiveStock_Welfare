@@ -8,6 +8,22 @@ Everything here reads REAL `health_reports`/`alerts` data — nothing is
 mocked or duplicated. Alert *generation* itself lives in
 surveillance_engine.py; this module only reads/presents/manages what that
 engine has already written, plus triggers a manual recompute.
+
+PHASE 6 (Smart Geographic Routing & Jurisdiction Management): every function
+here now takes the calling official's `official_id` and scopes its result
+to that official's assigned jurisdiction districts (see geo_service.py).
+The fallback is the same shape as vet_case_service's: an official with no
+configured jurisdiction is "unscoped" and sees everything, exactly as
+before this phase, so an existing Official account is never locked out.
+`get_alert_detail`/`update_alert_status` additionally *enforce* this — a
+scoped official asking for an alert outside their districts gets a plain
+404 (not a 403), the same "don't even reveal it exists" pattern already
+used elsewhere in this backend for cross-account access (see
+health_report_service). `recompute_all_alerts` is the one exception to
+"scope the query": the detection engine itself always runs system-wide
+(it's shared infrastructure other officials rely on too — narrowing it to
+one caller's districts would leave other officials' alerts stale), but the
+list handed back to THIS caller is still filtered to their jurisdiction.
 """
 from collections import defaultdict
 from datetime import timedelta
@@ -27,7 +43,7 @@ from app.models.surveillance import (
     SymptomCount,
     TrendsData,
 )
-from app.services import surveillance_engine
+from app.services import geo_service, surveillance_engine
 from app.services.surveillance_engine import now_utc, parse_timestamp
 
 _LEVEL_RANK = {"LOW": 0, "MEDIUM": 1, "HIGH": 2}
@@ -84,17 +100,38 @@ def _sort_by_severity_then_recency(rows: List[dict]) -> List[dict]:
     return sorted(rows, key=lambda r: (_LEVEL_RANK.get(r["risk_level"], 0), r["created_at"]), reverse=True)
 
 
-def get_dashboard_summary() -> DashboardSummary:
+def _jurisdiction_location_ids(official_id: str) -> Optional[Set[str]]:
+    """None means "unscoped" (no jurisdiction configured -> no filtering,
+    the compatibility fallback). Otherwise, the set of location ids that
+    fall within the official's assigned jurisdiction districts — every
+    filter in this module works in terms of location_id, since that's what
+    `health_reports`/`alerts` actually carry."""
+    districts = geo_service.get_official_districts(official_id)
+    if not districts:
+        return None
     supabase = get_supabase_admin()
-    reports = (
-        supabase.table("health_reports").select("id,status,triage_level,created_at").execute().data or []
+    rows = (
+        supabase.table("locations").select("id,district").in_("district", districts).execute().data or []
     )
+    return {row["id"] for row in rows}
+
+
+def get_dashboard_summary(official_id: str) -> DashboardSummary:
+    supabase = get_supabase_admin()
+    allowed = _jurisdiction_location_ids(official_id)
+    reports = (
+        supabase.table("health_reports").select("id,location_id,status,triage_level,created_at").execute().data or []
+    )
+    if allowed is not None:
+        reports = [r for r in reports if r["location_id"] in allowed]
     cutoff = now_utc() - timedelta(days=RECENT_ACTIVITY_DAYS)
     recent_reports = [r for r in reports if parse_timestamp(r["created_at"]) >= cutoff]
     active_cases = [r for r in reports if r["status"] in _ACTIVE_CASE_STATUSES]
     high_urgent = [r for r in reports if r.get("triage_level") in _SEVERE_TRIAGE_LEVELS]
 
     alert_rows = supabase.table("alerts").select("*").execute().data or []
+    if allowed is not None:
+        alert_rows = [a for a in alert_rows if a["location_id"] in allowed]
     active_alerts = [a for a in alert_rows if a["status"] in _ACTIVE_ALERT_STATUSES]
     top_alerts = _sort_by_severity_then_recency(alert_rows)[:RECENT_ALERTS_LIMIT]
     locations = _fetch_locations_map({a["location_id"] for a in top_alerts})
@@ -109,23 +146,34 @@ def get_dashboard_summary() -> DashboardSummary:
     )
 
 
-def list_alerts(status: Optional[str] = None) -> List[AlertListItem]:
+def list_alerts(official_id: str, status: Optional[str] = None) -> List[AlertListItem]:
     supabase = get_supabase_admin()
+    allowed = _jurisdiction_location_ids(official_id)
     query = supabase.table("alerts").select("*")
     if status:
         query = query.eq("status", status)
     rows = query.execute().data or []
+    if allowed is not None:
+        rows = [r for r in rows if r["location_id"] in allowed]
     rows = _sort_by_severity_then_recency(rows)
     locations = _fetch_locations_map({r["location_id"] for r in rows})
     return [_to_alert_list_item(r, locations) for r in rows]
 
 
-def get_alert_detail(alert_id: str) -> AlertDetail:
+def get_alert_detail(official_id: str, alert_id: str) -> AlertDetail:
     supabase = get_supabase_admin()
     row = supabase.table("alerts").select("*").eq("id", alert_id).maybe_single().execute()
     if not row or not row.data:
         raise OfficialError(404, "Alert not found.")
     alert = row.data
+
+    allowed = _jurisdiction_location_ids(official_id)
+    if allowed is not None and alert["location_id"] not in allowed:
+        # Same treatment as any other cross-account access in this backend:
+        # a plain 404, not a 403 — an official outside a district must not
+        # be able to tell "this alert exists but isn't mine" from "this
+        # alert doesn't exist" just by trying an id/URL.
+        raise OfficialError(404, "Alert not found.")
 
     location = _fetch_locations_map({alert["location_id"]}).get(alert["location_id"])
 
@@ -161,22 +209,31 @@ def get_alert_detail(alert_id: str) -> AlertDetail:
     )
 
 
-def update_alert_status(alert_id: str, status: str) -> AlertDetail:
+def update_alert_status(official_id: str, alert_id: str, status: str) -> AlertDetail:
     if status not in _VALID_ALERT_STATUSES:
         raise OfficialError(422, f"status must be one of {_VALID_ALERT_STATUSES}")
+    # Reuses get_alert_detail's own existence + jurisdiction check (404 for
+    # both "doesn't exist" and "not yours") instead of duplicating it here.
+    get_alert_detail(official_id, alert_id)
     supabase = get_supabase_admin()
-    existing = supabase.table("alerts").select("id").eq("id", alert_id).maybe_single().execute()
-    if not existing or not existing.data:
-        raise OfficialError(404, "Alert not found.")
     supabase.table("alerts").update({"status": status}).eq("id", alert_id).execute()
-    return get_alert_detail(alert_id)
+    return get_alert_detail(official_id, alert_id)
 
 
-def recompute_all_alerts() -> List[AlertListItem]:
+def recompute_all_alerts(official_id: str) -> List[AlertListItem]:
     """Manual full re-scan (POST /official/alerts/recompute) — every
     location with recent activity, not just one. Useful right after
-    seeding demo data, or to refresh alerts on demand during a live demo."""
+    seeding demo data, or to refresh alerts on demand during a live demo.
+
+    The detection engine itself always runs system-wide regardless of the
+    calling official's jurisdiction — it's shared infrastructure that other
+    officials' dashboards also depend on, so narrowing the *scan* to one
+    caller's districts would leave alerts stale for everyone else. Only the
+    list returned to THIS caller is filtered to their jurisdiction."""
     touched = surveillance_engine.run_detection(location_id=None)
+    allowed = _jurisdiction_location_ids(official_id)
+    if allowed is not None:
+        touched = [row for row in touched if row["location_id"] in allowed]
     locations = _fetch_locations_map({row["location_id"] for row in touched})
     items = [_to_alert_list_item(row, locations) for row in touched]
     return _sort_alert_items(items)
@@ -186,8 +243,9 @@ def _sort_alert_items(items: List[AlertListItem]) -> List[AlertListItem]:
     return sorted(items, key=lambda a: (_LEVEL_RANK.get(a.risk_level, 0), a.created_at), reverse=True)
 
 
-def get_trends() -> TrendsData:
+def get_trends(official_id: str) -> TrendsData:
     supabase = get_supabase_admin()
+    allowed = _jurisdiction_location_ids(official_id)
     window_start = now_utc() - timedelta(days=TRENDS_LOOKBACK_DAYS)
     cutoff = window_start.isoformat()
     reports = (
@@ -198,6 +256,8 @@ def get_trends() -> TrendsData:
         .data
         or []
     )
+    if allowed is not None:
+        reports = [r for r in reports if r["location_id"] in allowed]
 
     by_date: Dict[str, int] = defaultdict(int)
     severity: Dict[str, int] = defaultdict(int)

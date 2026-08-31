@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { useTranslation } from 'react-i18next'
 
 import { apiClient } from '../api/apiClient'
 import Alert from '../components/Alert'
@@ -10,6 +11,7 @@ import PageHeader from '../components/PageHeader'
 import type { Herd, LocationOption } from '../types'
 
 export default function HerdsListPage() {
+  const { t } = useTranslation()
   const [herds, setHerds] = useState<Herd[]>([])
   const [locations, setLocations] = useState<LocationOption[]>([])
   const [loading, setLoading] = useState(true)
@@ -27,7 +29,7 @@ export default function HerdsListPage() {
       setHerds(herdList)
       setLocations(locationList)
     } catch {
-      setError('Could not load your herds. Please check your connection and try again.')
+      setError(t('herds.loadError'))
     } finally {
       setLoading(false)
     }
@@ -35,6 +37,7 @@ export default function HerdsListPage() {
 
   useEffect(() => {
     void load()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   function locationLabel(locationId: string): string {
@@ -43,13 +46,13 @@ export default function HerdsListPage() {
   }
 
   async function handleDelete(herdId: string) {
-    if (!window.confirm('Remove this herd record? This cannot be undone.')) return
+    if (!window.confirm(t('herds.confirmDelete'))) return
     setDeletingId(herdId)
     try {
       await apiClient.delete(`/herds/${herdId}`)
       setHerds((prev) => prev.filter((h) => h.id !== herdId))
     } catch {
-      setError('Could not remove that herd. Please try again.')
+      setError(t('herds.deleteFailed'))
     } finally {
       setDeletingId(null)
     }
@@ -58,22 +61,22 @@ export default function HerdsListPage() {
   return (
     <div className="page">
       <PageHeader
-        title="My herds"
-        description="Use a herd when you track animals as a group rather than individually."
+        title={t('herds.heading')}
+        description={t('herds.description')}
         actionTo="/herds/new"
-        actionLabel="Add herd"
+        actionLabel={t('herds.addHerd')}
       />
 
-      {loading && <p className="loading-text">Loading…</p>}
+      {loading && <p className="loading-text">{t('common.loading')}</p>}
       {error && <Alert variant="error">{error}</Alert>}
 
       {!loading && !error && herds.length === 0 && (
         <EmptyState
           icon="herd"
-          title="No herds recorded yet"
-          description="Group animals you manage together, like a flock or a backyard herd."
+          title={t('herds.emptyTitle')}
+          description={t('herds.emptyDescription')}
           actionTo="/herds/new"
-          actionLabel="Add herd"
+          actionLabel={t('herds.addHerd')}
         />
       )}
 
@@ -82,26 +85,30 @@ export default function HerdsListPage() {
           <table className="data-table">
             <thead>
               <tr>
-                <th>Name</th>
-                <th>Type</th>
-                <th>Count</th>
-                <th>Location</th>
+                <th>{t('herds.name')}</th>
+                <th>{t('herds.type')}</th>
+                <th>{t('herds.count')}</th>
+                <th>{t('herds.location')}</th>
                 <th aria-label="Actions"></th>
               </tr>
             </thead>
             <tbody>
               {herds.map((herd) => (
                 <tr key={herd.id}>
-                  <td data-label="Name">{herd.herd_name || '—'}</td>
-                  <td data-label="Type">
+                  <td data-label={t('herds.name')}>{herd.herd_name || '—'}</td>
+                  <td data-label={t('herds.type')}>
                     <AnimalTypeBadge type={herd.animal_type} />
                   </td>
-                  <td data-label="Count">{herd.total_count}</td>
-                  <td data-label="Location">{locationLabel(herd.location_id)}</td>
+                  <td data-label={t('herds.count')}>{herd.total_count}</td>
+                  <td data-label={t('herds.location')}>{locationLabel(herd.location_id)}</td>
                   <td className="data-table-actions" data-label="Actions">
+                    <Link to={`/herds/${herd.id}/history`} className="icon-link">
+                      <Icon name="activity" size={15} />
+                      {t('common.history')}
+                    </Link>
                     <Link to={`/herds/${herd.id}/edit`} className="icon-link">
                       <Icon name="edit" size={15} />
-                      Edit
+                      {t('common.edit')}
                     </Link>
                     <button
                       type="button"
@@ -110,7 +117,7 @@ export default function HerdsListPage() {
                       disabled={deletingId === herd.id}
                     >
                       <Icon name="trash" size={15} />
-                      {deletingId === herd.id ? 'Removing…' : 'Remove'}
+                      {deletingId === herd.id ? t('common.removing') : t('common.remove')}
                     </button>
                   </td>
                 </tr>
@@ -121,7 +128,7 @@ export default function HerdsListPage() {
       )}
 
       <p className="page-footnote">
-        <Link to="/animals">Manage individual animals instead →</Link>
+        <Link to="/animals">{t('herds.manageAnimalsInstead')}</Link>
       </p>
     </div>
   )

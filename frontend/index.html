@@ -9,6 +9,17 @@
       content="Livestock Health Surveillance & Early Warning System — individual triage and community-level outbreak detection for farmers."
     />
     <title>Livestock Health Surveillance</title>
+
+    <!-- PWA: installable app shell + icons (see public/manifest.json,
+         public/sw.js). "apple-mobile-web-app-*" covers iOS Safari, which
+         doesn't read the manifest for its home-screen icon/title. -->
+    <link rel="manifest" href="/manifest.json" />
+    <link rel="icon" type="image/png" href="/favicon.png" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Livestock Health" />
+
     <!-- Progressive enhancement only: styles.css sets a full system-font
          fallback stack, so the app looks correct even if this can't load
          (e.g. an offline hackathon demo). -->

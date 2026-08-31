@@ -1,4 +1,5 @@
 import { type ChangeEvent, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 
 import Icon from './Icon'
 
@@ -15,6 +16,7 @@ interface MediaUploaderProps {
  * report. Kept intentionally simple (a single file input, one at a time) —
  * matches the "practical for a hackathon demo" scope in the brief. */
 export default function MediaUploader({ onUpload }: MediaUploaderProps) {
+  const { t } = useTranslation()
   const inputRef = useRef<HTMLInputElement>(null)
   const [uploading, setUploading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -25,12 +27,12 @@ export default function MediaUploader({ onUpload }: MediaUploaderProps) {
     setError(null)
 
     if (!ALLOWED_TYPES.includes(file.type)) {
-      setError('Unsupported file type. Please upload a JPEG/PNG/WebP photo or an MP4/MOV/WebM video.')
+      setError(t('media.unsupportedType'))
       if (inputRef.current) inputRef.current.value = ''
       return
     }
     if (file.size > MAX_FILE_SIZE_BYTES) {
-      setError('File is too large (max 15 MB).')
+      setError(t('media.tooLarge'))
       if (inputRef.current) inputRef.current.value = ''
       return
     }
@@ -39,7 +41,7 @@ export default function MediaUploader({ onUpload }: MediaUploaderProps) {
     try {
       await onUpload(file)
     } catch {
-      setError('Could not upload that file. Please try again.')
+      setError(t('media.uploadFailed'))
     } finally {
       setUploading(false)
       if (inputRef.current) inputRef.current.value = ''
@@ -50,7 +52,7 @@ export default function MediaUploader({ onUpload }: MediaUploaderProps) {
     <div className="media-uploader">
       <label className="button-secondary media-uploader-button">
         <Icon name={uploading ? 'clock' : 'upload'} size={16} />
-        {uploading ? 'Uploading…' : 'Add photo or video'}
+        {uploading ? t('media.uploading') : t('media.addPhotoOrVideo')}
         <input
           ref={inputRef}
           type="file"
@@ -60,7 +62,7 @@ export default function MediaUploader({ onUpload }: MediaUploaderProps) {
           hidden
         />
       </label>
-      <p className="section-hint">JPEG, PNG, WebP, MP4, MOV or WebM — up to 15 MB.</p>
+      <p className="section-hint">{t('media.acceptedFormats')}</p>
       {error && <p className="media-uploader-error">{error}</p>}
     </div>
   )

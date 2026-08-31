@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
 
 import type { AnimalType } from '../types'
 
@@ -23,5 +24,6 @@ const TYPE_TONE: Record<AnimalType, BadgeProps['tone']> = {
 }
 
 export function AnimalTypeBadge({ type }: { type: AnimalType }) {
-  return <Badge tone={TYPE_TONE[type]}>{type}</Badge>
+  const { t } = useTranslation()
+  return <Badge tone={TYPE_TONE[type]}>{t(`animalType.${type}`)}</Badge>
 }

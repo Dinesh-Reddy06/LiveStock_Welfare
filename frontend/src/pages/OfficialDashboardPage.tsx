@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { useTranslation } from 'react-i18next'
 
 import { apiClient } from '../api/apiClient'
 import AlertCard from '../components/AlertCard'
@@ -8,7 +10,7 @@ import EmptyState from '../components/EmptyState'
 import Icon from '../components/Icon'
 import PageHeader from '../components/PageHeader'
 import StatCard from '../components/StatCard'
-import type { AlertListItem, DashboardSummary } from '../types'
+import type { AlertListItem, CaseEscalationListItem, DashboardSummary, DistrictAssignment } from '../types'
 
 /**
  * Official/Public Health landing page: community-level summary counts plus
@@ -17,11 +19,20 @@ import type { AlertListItem, DashboardSummary } from '../types'
  * is mocked or duplicated for this screen (see official_service.py).
  */
 export default function OfficialDashboardPage() {
+  const { t } = useTranslation()
   const [summary, setSummary] = useState<DashboardSummary | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [refreshing, setRefreshing] = useState(false)
   const [refreshError, setRefreshError] = useState<string | null>(null)
+  // Phase 6: shown so it's clear at a glance whether this dashboard is
+  // scoped to specific districts or (an empty list) showing every
+  // district — null while still loading.
+  const [myDistricts, setMyDistricts] = useState<string[] | null>(null)
+  // Section G: open case escalations, fetched separately from the main
+  // summary (that endpoint predates escalations and isn't worth widening
+  // just for a count) — best-effort, stays null (card hidden) on failure.
+  const [openEscalationCount, setOpenEscalationCount] = useState<number | null>(null)
 
   const load = useCallback(async () => {
     setError(null)
@@ -29,14 +40,22 @@ export default function OfficialDashboardPage() {
       const data = await apiClient.get<DashboardSummary>('/official/dashboard')
       setSummary(data)
     } catch {
-      setError('Could not load the dashboard. Please check your connection and try again.')
+      setError(t('officialDashboard.loadError'))
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [t])
 
   useEffect(() => {
     void load()
+    apiClient
+      .get<DistrictAssignment>('/official/jurisdictions')
+      .then((assignment) => setMyDistricts(assignment.districts))
+      .catch(() => setMyDistricts(null))
+    apiClient
+      .get<CaseEscalationListItem[]>('/official/escalations?status=OPEN')
+      .then((list) => setOpenEscalationCount(list.length))
+      .catch(() => setOpenEscalationCount(null))
   }, [load])
 
   async function handleRefreshAlerts() {
@@ -50,7 +69,7 @@ export default function OfficialDashboardPage() {
       await apiClient.post<AlertListItem[]>('/official/alerts/recompute', {})
       await load()
     } catch {
-      setRefreshError('Could not refresh alerts. Please try again.')
+      setRefreshError(t('officialDashboard.refreshFailed'))
     } finally {
       setRefreshing(false)
     }
@@ -58,40 +77,66 @@ export default function OfficialDashboardPage() {
 
   return (
     <div className="page">
-      <PageHeader
-        title="Community surveillance"
-        description="Community-level report activity and early-warning alerts, generated from real farmer-submitted reports."
-      >
+      <PageHeader title={t('officialDashboard.heading')} description={t('officialDashboard.description')}>
         <button type="button" className="button-secondary" onClick={() => void handleRefreshAlerts()} disabled={refreshing}>
           <Icon name="refresh" size={15} />
-          {refreshing ? 'Refreshing…' : 'Refresh alerts'}
+          {refreshing ? t('officialDashboard.refreshingAlerts') : t('officialDashboard.refreshAlerts')}
         </button>
       </PageHeader>
 
-      {loading && <p className="loading-text">Loading…</p>}
+      {myDistricts && (
+        <p className="section-hint">
+          {myDistricts.length === 0
+            ? t('officialDashboard.showingEveryDistrict')
+            : t('officialDashboard.showingDistricts', { districts: myDistricts.join(', ') })}{' '}
+          <Link to="/profile">{t('officialDashboard.editJurisdiction')}</Link>
+        </p>
+      )}
+
+      {loading && <p className="loading-text">{t('common.loading')}</p>}
       {error && <Alert variant="error">{error}</Alert>}
       {refreshError && <Alert variant="error">{refreshError}</Alert>}
 
       {summary && (
         <>
           <div className="stat-card-grid">
-            <StatCard icon="report" label="Total reports" value={summary.total_reports} tone="primary" />
-            <StatCard icon="clock" label="Reports in last 7 days" value={summary.recent_reports_7d} tone="accent" />
-            <StatCard icon="stethoscope" label="Active cases" value={summary.active_cases} tone="primary" />
-            <StatCard icon="alertTriangle" label="High / urgent reports" value={summary.high_urgent_reports} tone="accent" />
-            <StatCard icon="bell" label="Active alerts" value={summary.active_alerts} to="/official/alerts" tone="primary" />
+            <StatCard icon="report" label={t('officialDashboard.totalReports')} value={summary.total_reports} tone="primary" />
+            <StatCard icon="clock" label={t('officialDashboard.recentReports7d')} value={summary.recent_reports_7d} tone="accent" />
+            <StatCard icon="stethoscope" label={t('officialDashboard.activeCases')} value={summary.active_cases} tone="primary" />
+            <StatCard
+              icon="alertTriangle"
+              label={t('officialDashboard.highUrgentReports')}
+              value={summary.high_urgent_reports}
+              tone="accent"
+            />
+            <StatCard
+              icon="bell"
+              label={t('officialDashboard.activeAlerts')}
+              value={summary.active_alerts}
+              to="/official/alerts"
+              tone="primary"
+            />
+            {openEscalationCount !== null && (
+              <StatCard
+                icon="alertTriangle"
+                label={t('officialDashboard.openEscalatedCases')}
+                value={openEscalationCount}
+                to="/official/escalations"
+                tone="accent"
+              />
+            )}
           </div>
 
           <div>
             <h2 className="section-heading">
               <Icon name="bell" size={17} />
-              Recent alerts
+              {t('officialDashboard.recentAlertsHeading')}
             </h2>
             {summary.recent_alerts.length === 0 ? (
               <EmptyState
                 icon="bell"
-                title="No alerts yet"
-                description="As reports accumulate, this early-warning engine watches for symptom clusters, elevated mortality, and unusual increases in reporting across each area. Nothing unusual has been detected so far."
+                title={t('officialDashboard.noAlertsTitle')}
+                description={t('officialDashboard.noAlertsDescription')}
               />
             ) : (
               <div className="alert-grid">
@@ -105,19 +150,10 @@ export default function OfficialDashboardPage() {
           <Card>
             <h2 className="section-heading">
               <Icon name="shield" size={18} />
-              How this dashboard works
+              {t('officialDashboard.howItWorksHeading')}
             </h2>
-            <p className="page-header-description">
-              A separate, complementary early-warning engine watches every farmer-submitted report for
-              patterns a single report can&apos;t show on its own — several reports in one area sharing a
-              symptom, an unusual spike in report volume, or elevated mortality. It never replaces the
-              individual triage guidance a farmer receives; it only looks across reports for signals worth an
-              official&apos;s attention.
-            </p>
-            <p className="disclaimer-text">
-              This is decision support, not a diagnosis or an official case count — always verify in the
-              field before acting.
-            </p>
+            <p className="page-header-description">{t('officialDashboard.howItWorksBody')}</p>
+            <p className="disclaimer-text">{t('officialDashboard.decisionSupportDisclaimer')}</p>
           </Card>
         </>
       )}

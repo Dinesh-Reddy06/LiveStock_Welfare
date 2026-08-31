@@ -2,9 +2,12 @@ from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.auth.dependencies import AuthenticatedUser, get_current_user, require_profile
 from app.models.profile import Profile, ProfileCreate, ProfileUpdate
-from app.services import profile_service
+from app.models.weather import WeatherContext
+from app.services import profile_service, weather_service
 
 router = APIRouter(prefix="/profiles", tags=["profiles"])
+
+_NO_SAVED_LOCATION_MESSAGE = "Set a saved location on your profile to see local weather here."
 
 
 @router.get("/me", response_model=Profile)
@@ -48,3 +51,20 @@ async def update_my_profile(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Profile update failed: {exc}",
         ) from exc
+
+
+@router.get("/me/weather", response_model=WeatherContext)
+async def read_my_weather(current: AuthenticatedUser = Depends(require_profile)) -> WeatherContext:
+    """Weather for the caller's own saved/default location — powers the
+    Farmer Dashboard's weather card. Self-service by construction: this
+    only ever resolves the CALLER's own `profile.location_id`, so
+    `require_profile` (any authenticated profile) is the whole
+    authorization check — no new access-control logic, and it reuses the
+    same weather_service/cache as the report- and alert-level weather
+    endpoints rather than a separate integration."""
+    location_id = current.profile.location_id
+    if not location_id:
+        return WeatherContext(
+            location_id="", weather=None, advisories=[], unavailable_reason=_NO_SAVED_LOCATION_MESSAGE
+        )
+    return weather_service.get_weather_context(location_id)

@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { useTranslation } from 'react-i18next'
+import type { TFunction } from 'i18next'
 
 import { apiClient } from '../api/apiClient'
 import Alert from '../components/Alert'
@@ -9,20 +11,21 @@ import Icon from '../components/Icon'
 import PageHeader from '../components/PageHeader'
 import type { Animal, LocationOption } from '../types'
 
-function describeAge(animal: Animal): string {
+function describeAge(animal: Animal, t: TFunction): string {
   if (animal.date_of_birth) {
     const years = Math.floor(
       (Date.now() - new Date(animal.date_of_birth).getTime()) / (365.25 * 24 * 60 * 60 * 1000),
     )
-    return years <= 0 ? 'Under 1 year' : `${years} yr${years === 1 ? '' : 's'} (from DOB)`
+    return years <= 0 ? t('animals.underOneYear') : t('animals.yearsFromDob', { count: years })
   }
   if (animal.approximate_age_years !== null) {
-    return `${animal.approximate_age_years} yr${animal.approximate_age_years === 1 ? '' : 's'} (approx.)`
+    return t('animals.yearsApprox', { count: animal.approximate_age_years })
   }
   return '—'
 }
 
 export default function AnimalsListPage() {
+  const { t } = useTranslation()
   const [animals, setAnimals] = useState<Animal[]>([])
   const [locations, setLocations] = useState<LocationOption[]>([])
   const [loading, setLoading] = useState(true)
@@ -40,7 +43,7 @@ export default function AnimalsListPage() {
       setAnimals(animalList)
       setLocations(locationList)
     } catch {
-      setError('Could not load your animals. Please check your connection and try again.')
+      setError(t('animals.loadError'))
     } finally {
       setLoading(false)
     }
@@ -48,6 +51,7 @@ export default function AnimalsListPage() {
 
   useEffect(() => {
     void load()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   function locationLabel(locationId: string): string {
@@ -56,13 +60,13 @@ export default function AnimalsListPage() {
   }
 
   async function handleDelete(animalId: string) {
-    if (!window.confirm('Remove this animal record? This cannot be undone.')) return
+    if (!window.confirm(t('animals.confirmDelete'))) return
     setDeletingId(animalId)
     try {
       await apiClient.delete(`/animals/${animalId}`)
       setAnimals((prev) => prev.filter((a) => a.id !== animalId))
     } catch {
-      setError('Could not remove that animal. Please try again.')
+      setError(t('animals.deleteFailed'))
     } finally {
       setDeletingId(null)
     }
@@ -71,22 +75,22 @@ export default function AnimalsListPage() {
   return (
     <div className="page">
       <PageHeader
-        title="My animals"
-        description="Individual animal records you can link to a future health report."
+        title={t('animals.heading')}
+        description={t('animals.description')}
         actionTo="/animals/new"
-        actionLabel="Add animal"
+        actionLabel={t('animals.addAnimal')}
       />
 
-      {loading && <p className="loading-text">Loading…</p>}
+      {loading && <p className="loading-text">{t('common.loading')}</p>}
       {error && <Alert variant="error">{error}</Alert>}
 
       {!loading && !error && animals.length === 0 && (
         <EmptyState
           icon="animal"
-          title="No animals recorded yet"
-          description="Add your first animal to start building individual health records."
+          title={t('animals.emptyTitle')}
+          description={t('animals.emptyDescription')}
           actionTo="/animals/new"
-          actionLabel="Add animal"
+          actionLabel={t('animals.addAnimal')}
         />
       )}
 
@@ -95,26 +99,30 @@ export default function AnimalsListPage() {
           <table className="data-table">
             <thead>
               <tr>
-                <th>Tag / Name</th>
-                <th>Type</th>
-                <th>Age</th>
-                <th>Location</th>
+                <th>{t('animals.tagName')}</th>
+                <th>{t('animals.type')}</th>
+                <th>{t('animals.age')}</th>
+                <th>{t('animals.location')}</th>
                 <th aria-label="Actions"></th>
               </tr>
             </thead>
             <tbody>
               {animals.map((animal) => (
                 <tr key={animal.id}>
-                  <td data-label="Tag / Name">{animal.name_or_tag || '—'}</td>
-                  <td data-label="Type">
+                  <td data-label={t('animals.tagName')}>{animal.name_or_tag || '—'}</td>
+                  <td data-label={t('animals.type')}>
                     <AnimalTypeBadge type={animal.animal_type} />
                   </td>
-                  <td data-label="Age">{describeAge(animal)}</td>
-                  <td data-label="Location">{locationLabel(animal.location_id)}</td>
+                  <td data-label={t('animals.age')}>{describeAge(animal, t)}</td>
+                  <td data-label={t('animals.location')}>{locationLabel(animal.location_id)}</td>
                   <td className="data-table-actions" data-label="Actions">
+                    <Link to={`/animals/${animal.id}/history`} className="icon-link">
+                      <Icon name="activity" size={15} />
+                      {t('common.history')}
+                    </Link>
                     <Link to={`/animals/${animal.id}/edit`} className="icon-link">
                       <Icon name="edit" size={15} />
-                      Edit
+                      {t('common.edit')}
                     </Link>
                     <button
                       type="button"
@@ -123,7 +131,7 @@ export default function AnimalsListPage() {
                       disabled={deletingId === animal.id}
                     >
                       <Icon name="trash" size={15} />
-                      {deletingId === animal.id ? 'Removing…' : 'Remove'}
+                      {deletingId === animal.id ? t('common.removing') : t('common.remove')}
                     </button>
                   </td>
                 </tr>
@@ -134,7 +142,7 @@ export default function AnimalsListPage() {
       )}
 
       <p className="page-footnote">
-        <Link to="/herds">Manage herds instead →</Link>
+        <Link to="/herds">{t('animals.manageHerdsInstead')}</Link>
       </p>
     </div>
   )

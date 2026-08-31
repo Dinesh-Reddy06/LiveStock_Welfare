@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
+import { useTranslation } from 'react-i18next'
 
 import { apiClient, ApiError } from '../api/apiClient'
 import Alert from '../components/Alert'
 import Card from '../components/Card'
 import CaseTimeline from '../components/CaseTimeline'
+import DiagnosticsEscalationCard from '../components/DiagnosticsEscalationCard'
+import EnvironmentalContextCard from '../components/EnvironmentalContextCard'
 import Icon from '../components/Icon'
 import MediaGallery from '../components/MediaGallery'
 import MediaUploader from '../components/MediaUploader'
@@ -17,6 +20,7 @@ import { STATUS_STEPS, statusStepIndex } from '../utils/caseStatus'
  * the case activity timeline. (The veterinarian's view of the same report
  * is a separate, dedicated page — see VetCaseDetailPage.tsx.) */
 export default function ReportDetailPage() {
+  const { t } = useTranslation()
   const { reportId } = useParams<{ reportId: string }>()
 
   const [detail, setDetail] = useState<HealthReportDetail | null>(null)
@@ -34,11 +38,11 @@ export default function ReportDetailPage() {
       setDetail(loaded)
       setError(null)
     } catch {
-      setError('Could not load this report. It may not exist, or you may not have access to it.')
+      setError(t('reportDetail.loadError'))
     } finally {
       setLoading(false)
     }
-  }, [reportId])
+  }, [reportId, t])
 
   useEffect(() => {
     void load()
@@ -52,7 +56,7 @@ export default function ReportDetailPage() {
       const updated = await apiClient.post<HealthReportDetail>(`/health-reports/${reportId}/request-assistance`, {})
       setDetail(updated)
     } catch (err) {
-      setActionError(err instanceof ApiError ? String(err.detail ?? err.message) : 'Could not request assistance.')
+      setActionError(err instanceof ApiError ? String(err.detail ?? err.message) : t('reportDetail.requestFailed'))
     } finally {
       setRequesting(false)
     }
@@ -71,35 +75,40 @@ export default function ReportDetailPage() {
       await apiClient.delete(`/health-reports/${reportId}/media/${mediaId}`)
       setDetail((prev) => (prev ? { ...prev, media: prev.media.filter((m) => m.id !== mediaId) } : prev))
     } catch {
-      setActionError('Could not remove that file. Please try again.')
+      setActionError(t('reportDetail.removeMediaFailed'))
     } finally {
       setDeletingMediaId(null)
     }
   }
 
-  if (loading) return <p className="loading-text">Loading…</p>
-  if (error || !detail) return <Alert variant="error">{error ?? 'Report not found.'}</Alert>
+  if (loading) return <p className="loading-text">{t('common.loading')}</p>
+  if (error || !detail) return <Alert variant="error">{error ?? t('reportDetail.notFound')}</Alert>
 
   const stepIndex = statusStepIndex(detail.status)
+  const historyName = detail.animal
+    ? detail.animal.name_or_tag || t('reportDetail.thisAnimal')
+    : detail.herd?.herd_name || t('reportDetail.thisHerd')
 
   return (
     <div className="page page-narrow">
       <div>
         <Link to="/reports" className="icon-link">
           <Icon name="arrowLeft" size={14} />
-          Back to my reports
+          {t('reportDetail.backToMyReports')}
         </Link>
         <h1 style={{ marginTop: '0.6rem' }}>
-          {detail.animal_type} report — {detail.affected_count} affected
+          {t('reportDetail.reportHeading', { animalType: detail.animal_type, count: detail.affected_count })}
         </h1>
-        <p className="page-header-description">Submitted {new Date(detail.created_at).toLocaleDateString()}</p>
+        <p className="page-header-description">
+          {t('reportDetail.submittedOn', { date: new Date(detail.created_at).toLocaleDateString() })}
+        </p>
       </div>
 
       <Card>
         <div className="severity-card-top" style={{ marginBottom: '0.5rem' }}>
           <UrgencyBadge level={detail.triage.triage_level} size="lg" />
         </div>
-        <p className="guidance-text">{detail.triage.guidance}</p>
+        <p className="guidance-text">{t(`triageGuidance.${detail.triage.triage_level}`)}</p>
         <ul className="reasons-list" style={{ marginTop: '0.75rem' }}>
           {detail.triage.reasons.map((reason) => (
             <li key={reason}>
@@ -110,20 +119,41 @@ export default function ReportDetailPage() {
         </ul>
       </Card>
 
+      {(detail.animal || detail.herd) && (
+        <Card>
+          <h2 className="section-heading">
+            <Icon name="animal" size={17} />
+            {t('reportDetail.healthHistoryHeading')}
+          </h2>
+          <p className="section-hint">
+            {t(detail.animal ? 'reportDetail.healthHistoryHintAnimal' : 'reportDetail.healthHistoryHintHerd', {
+              name: historyName,
+            })}
+          </p>
+          <Link
+            to={detail.animal ? `/animals/${detail.animal.id}/history` : `/herds/${detail.herd?.id}/history`}
+            className="icon-link"
+          >
+            <Icon name="activity" size={14} />
+            {t('reportDetail.viewFullHistory')}
+          </Link>
+        </Card>
+      )}
+
+      <EnvironmentalContextCard endpoint={`/health-reports/${detail.id}/weather`} />
+
       <Card>
         <h2 className="section-heading">
           <Icon name="stethoscope" size={17} />
-          Veterinary assistance
+          {t('reportDetail.assistanceHeading')}
         </h2>
 
         {detail.status === 'NEW' ? (
           <>
-            <p className="section-hint">
-              You haven&apos;t requested veterinary assistance for this report yet.
-            </p>
+            <p className="section-hint">{t('reportDetail.notRequestedYet')}</p>
             <button type="button" onClick={() => void handleRequestAssistance()} disabled={requesting}>
               <Icon name="stethoscope" size={16} />
-              {requesting ? 'Requesting…' : 'Request veterinary assistance'}
+              {requesting ? t('common.requesting') : t('reportDetail.requestAssistance')}
             </button>
           </>
         ) : (
@@ -136,7 +166,7 @@ export default function ReportDetailPage() {
                 <span className="status-stepper-dot">
                   <Icon name={index < stepIndex ? 'checkCircle' : 'clock'} size={13} />
                 </span>
-                {step.label}
+                {t(step.labelKey)}
               </div>
             ))}
           </div>
@@ -148,21 +178,22 @@ export default function ReportDetailPage() {
         <Card>
           <h2 className="section-heading">
             <Icon name="activity" size={17} />
-            Case activity
+            {t('reportDetail.caseActivityHeading')}
           </h2>
           <CaseTimeline updates={detail.case_updates} />
         </Card>
       )}
 
+      {(detail.diagnostic_referrals.length > 0 || detail.escalations.length > 0) && (
+        <DiagnosticsEscalationCard report={detail} canManage={false} onUpdate={setDetail} />
+      )}
+
       <Card>
         <h2 className="section-heading">
           <Icon name="camera" size={17} />
-          Photos &amp; videos
+          {t('reportDetail.photosHeading')}
         </h2>
-        <p className="section-hint">
-          Attach evidence for a veterinarian to review — helpful whether or not you&apos;ve requested
-          assistance yet.
-        </p>
+        <p className="section-hint">{t('reportDetail.photosHint')}</p>
         <MediaGallery media={detail.media} onDelete={handleDeleteMedia} deletingId={deletingMediaId} />
         <MediaUploader onUpload={handleUpload} />
       </Card>

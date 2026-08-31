@@ -35,7 +35,7 @@ from app.models.health_report import (
 )
 from app.models.herd import HerdOut
 from app.models.reference import LocationOut
-from app.services import media_service, profile_service, surveillance_engine
+from app.services import geo_service, media_service, notification_service, profile_service, surveillance_engine
 from app.services.triage_engine import SymptomInput, TriageInput, evaluate_triage, guidance_for
 
 logger = logging.getLogger(__name__)
@@ -159,21 +159,28 @@ def get_report_row(report_id: str) -> Optional[dict]:
 def _can_view(report_row: dict, viewer_role: str, viewer_user_id: str) -> bool:
     """Authorization rule for viewing a report/case.
 
-    - Whoever filed the report (a farmer, or a field worker reporting on a
-      farmer's behalf — see _REPORTER_ROLES in the router) can always view
-      their own submission.
+    - Whoever filed the report (the reporting farmer) can always view their
+      own submission.
     - A veterinarian can view it only once assistance has been requested
       (status != 'NEW'), and only if it's unclaimed or claimed by them —
       a case another vet has already claimed is not "their" data.
     Anyone else (OFFICIAL — not in scope this phase) is denied.
     """
-    if viewer_role in ("FARMER", "FIELD_WORKER"):
+    if viewer_role == "FARMER":
         return report_row["reporter_id"] == viewer_user_id
     if viewer_role == "VETERINARIAN":
         if report_row["status"] == "NEW":
             return False
         assigned = report_row.get("assigned_vet_id")
         return assigned is None or assigned == viewer_user_id
+    if viewer_role == "PARA_VET":
+        # MAJOR PHASE 1: a para-vet provides broad field support once
+        # assistance has been requested — unlike a veterinarian, they never
+        # "claim" a case (no assigned_vet_id concept applies to them), so
+        # visibility is simply "not still NEW", the same floor a vet's
+        # unclaimed-case visibility already uses. They can never see a case
+        # nobody has asked for help with yet.
+        return report_row["status"] != "NEW"
     return False
 
 
@@ -231,7 +238,7 @@ def build_report_detail(report_row: dict, viewer_role: str, viewer_user_id: str)
     supabase = get_supabase_admin()
 
     reporter_profile = profile_service.get_profile(report_row["reporter_id"])
-    is_reporter = viewer_role in ("FARMER", "FIELD_WORKER") and viewer_user_id == report_row["reporter_id"]
+    is_reporter = viewer_role == "FARMER" and viewer_user_id == report_row["reporter_id"]
     is_assigned_vet = viewer_role == "VETERINARIAN" and report_row.get("assigned_vet_id") == viewer_user_id
     reporter = ReporterContact(
         full_name=reporter_profile.full_name if reporter_profile else "Unknown",
@@ -272,6 +279,12 @@ def build_report_detail(report_row: dict, viewer_role: str, viewer_user_id: str)
         guidance=guidance_for(report_row["triage_level"] or recomputed.triage_level),
     )
 
+    # MAJOR PHASE 1: local imports to avoid a circular import — both
+    # diagnostic_service and escalation_service import THIS module (to
+    # reuse get_report_row/get_report_detail for their own authorization),
+    # so they can't be imported at module level here.
+    from app.services import diagnostic_service, escalation_service
+
     return HealthReportDetail(
         id=report_row["id"],
         reporter=reporter,
@@ -289,6 +302,8 @@ def build_report_detail(report_row: dict, viewer_role: str, viewer_user_id: str)
         assigned_vet_id=report_row.get("assigned_vet_id"),
         media=media_service.list_media_for_report(report_row["id"]),
         case_updates=_fetch_case_updates(report_row["id"]),
+        diagnostic_referrals=diagnostic_service.list_referrals_for_report(report_row["id"]),
+        escalations=escalation_service.list_escalations_for_report(report_row["id"]),
         created_at=report_row["created_at"],
         updated_at=report_row["updated_at"],
     )
@@ -323,7 +338,74 @@ def request_assistance(report_id: str, farmer_id: str) -> HealthReportDetail:
                 "notes": "Farmer requested veterinary assistance.",
             }
         ).execute()
+
+        # Req #14: targeted routing, not a nationwide broadcast — notify
+        # only the vets/para-vets whose configured service area covers this
+        # report's district (falling back to "everyone with that role" when
+        # the district is unscoped/uncovered; see
+        # geo_service.recipients_covering_district). Best-effort, same
+        # non-blocking pattern as surveillance_engine's call below.
+        try:
+            district = geo_service.district_for_location(row["location_id"])
+            if district:
+                recipients = geo_service.recipients_covering_district(
+                    "VETERINARIAN", district
+                ) + geo_service.recipients_covering_district("PARA_VET", district)
+                notification_service.create_for_many(
+                    recipients,
+                    "CASE_UPDATE",
+                    "Veterinary assistance requested",
+                    f"A farmer in {district} has requested veterinary assistance for a health report.",
+                    related_report_id=report_id,
+                )
+        except Exception:  # noqa: BLE001 - notifications are best-effort, see notification_service docstring
+            logger.warning("Failed to notify vets/para-vets for report %s", report_id, exc_info=True)
     # else: already requested (or further along) — idempotent no-op, just
     # return the current state rather than erroring on a repeat click.
 
     return build_report_detail(row, viewer_role="FARMER", viewer_user_id=farmer_id)
+
+
+def add_field_visit_note(report_id: str, para_vet_id: str, notes: str) -> HealthReportDetail:
+    """MAJOR PHASE 1: a para-vet's field observation/follow-up note on a
+    case they're authorized to view (see _can_view's PARA_VET branch).
+    Recorded as a case_updates row with status FIELD_VISIT — a value
+    case_updates_status_check already allowed (distinct from the four
+    health_reports.status values) — so this never touches the report's own
+    status, only its audit trail. A para-vet cannot claim a case or move it
+    to INVESTIGATING/RESOLVED; that stays exclusively a veterinarian action
+    (see vet_case_service.claim_case/update_status)."""
+    row = get_report_row(report_id)
+    if row is None or not _can_view(row, "PARA_VET", para_vet_id):
+        raise HealthReportError(404, "Health report not found.")
+
+    supabase = get_supabase_admin()
+    supabase.table("case_updates").insert(
+        {"report_id": report_id, "updated_by": para_vet_id, "status": "FIELD_VISIT", "notes": notes}
+    ).execute()
+
+    # Req #14: the reporting farmer, and the vet actually handling this case
+    # (if any), both count as "meaningful changes/follow-up" recipients —
+    # best-effort, non-blocking, same pattern used throughout this module.
+    try:
+        para_vet_name = profile_service.get_profile(para_vet_id)
+        actor = para_vet_name.full_name if para_vet_name else "A para-veterinary worker"
+        notification_service.create(
+            row["reporter_id"],
+            "CASE_UPDATE",
+            "Field visit recorded on your report",
+            f"{actor} added a field visit note to your report.",
+            related_report_id=report_id,
+        )
+        if row.get("assigned_vet_id"):
+            notification_service.create(
+                row["assigned_vet_id"],
+                "CASE_UPDATE",
+                "Field visit note added",
+                f"{actor} added a field visit note to a case you're handling.",
+                related_report_id=report_id,
+            )
+    except Exception:  # noqa: BLE001 - notifications are best-effort, see notification_service docstring
+        logger.warning("Failed to notify on field visit note for report %s", report_id, exc_info=True)
+
+    return build_report_detail(row, viewer_role="PARA_VET", viewer_user_id=para_vet_id)

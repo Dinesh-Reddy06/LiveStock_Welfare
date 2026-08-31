@@ -1,5 +1,6 @@
 import { type FormEvent, useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
+import { useTranslation } from 'react-i18next'
 
 import { apiClient, ApiError } from '../api/apiClient'
 import Alert from '../components/Alert'
@@ -10,6 +11,7 @@ import type { Animal, AnimalInput, AnimalType, LocationOption } from '../types'
 const ANIMAL_TYPES: AnimalType[] = ['CATTLE', 'BUFFALO', 'GOAT', 'SHEEP', 'POULTRY', 'OTHER']
 
 export default function AnimalFormPage() {
+  const { t } = useTranslation()
   const { animalId } = useParams<{ animalId?: string }>()
   const isEditing = Boolean(animalId)
   const navigate = useNavigate()
@@ -49,7 +51,7 @@ export default function AnimalFormPage() {
           setLocationId(locationList[0].id)
         }
       } catch {
-        if (!cancelled) setLoadError('Could not load this form. Please check your connection and reload.')
+        if (!cancelled) setLoadError(t('animalForm.loadError'))
       } finally {
         if (!cancelled) setLoading(false)
       }
@@ -58,18 +60,18 @@ export default function AnimalFormPage() {
     return () => {
       cancelled = true
     }
-  }, [animalId])
+  }, [animalId, t])
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
     setFormError(null)
 
     if (!locationId) {
-      setFormError('Please select a location.')
+      setFormError(t('animalForm.selectLocationError'))
       return
     }
     if (dateOfBirth && approximateAge) {
-      setFormError('Enter either a date of birth or an approximate age, not both.')
+      setFormError(t('animalForm.bothAgeFieldsError'))
       return
     }
 
@@ -90,8 +92,7 @@ export default function AnimalFormPage() {
       }
       navigate('/animals')
     } catch (err) {
-      const message =
-        err instanceof ApiError ? String(err.detail ?? err.message) : 'Could not save this animal.'
+      const message = err instanceof ApiError ? String(err.detail ?? err.message) : t('animalForm.saveFailed')
       setFormError(message)
     } finally {
       setSubmitting(false)
@@ -103,39 +104,39 @@ export default function AnimalFormPage() {
       <p className="page-footnote">
         <Link to="/animals" className="icon-link">
           <Icon name="arrowLeft" size={15} />
-          Back to my animals
+          {t('animalForm.backToAnimals')}
         </Link>
       </p>
-      <h1>{isEditing ? 'Edit animal' : 'Add an animal'}</h1>
+      <h1>{isEditing ? t('animalForm.editHeading') : t('animalForm.addHeading')}</h1>
 
       <Card>
-        {loading && <p className="loading-text">Loading…</p>}
+        {loading && <p className="loading-text">{t('common.loading')}</p>}
         {loadError && <Alert variant="error">{loadError}</Alert>}
 
         {!loading && !loadError && (
           <form onSubmit={handleSubmit} className="form">
             <label>
-              Animal type
+              {t('animalForm.animalType')}
               <select value={animalType} onChange={(e) => setAnimalType(e.target.value as AnimalType)}>
                 {ANIMAL_TYPES.map((type) => (
                   <option key={type} value={type}>
-                    {type}
+                    {t(`animalType.${type}`)}
                   </option>
                 ))}
               </select>
             </label>
 
             <label>
-              Tag / name (optional)
+              {t('animalForm.tagNameOptional')}
               <input
                 value={nameOrTag}
                 onChange={(e) => setNameOrTag(e.target.value)}
-                placeholder="e.g. Bella, Tag #42"
+                placeholder={t('animalForm.tagNamePlaceholder')}
               />
             </label>
 
             <label>
-              Location
+              {t('animalForm.location')}
               <select value={locationId} onChange={(e) => setLocationId(e.target.value)}>
                 {locations.map((loc) => (
                   <option key={loc.id} value={loc.id}>
@@ -147,7 +148,7 @@ export default function AnimalFormPage() {
 
             <div className="form-row">
               <label>
-                Date of birth (if known)
+                {t('animalForm.dateOfBirth')}
                 <input
                   type="date"
                   value={dateOfBirth}
@@ -159,7 +160,7 @@ export default function AnimalFormPage() {
               </label>
 
               <label>
-                Approximate age in years (if DOB unknown)
+                {t('animalForm.approximateAge')}
                 <input
                   type="number"
                   min={0}
@@ -176,10 +177,10 @@ export default function AnimalFormPage() {
 
             <div className="form-actions">
               <button type="submit" disabled={submitting}>
-                {submitting ? 'Saving…' : isEditing ? 'Save changes' : 'Add animal'}
+                {submitting ? t('common.saving') : isEditing ? t('common.saveChanges') : t('animalForm.addAnimal')}
               </button>
               <Link to="/animals" className="button-secondary">
-                Cancel
+                {t('common.cancel')}
               </Link>
             </div>
           </form>

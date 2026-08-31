@@ -18,7 +18,15 @@ sys.path.insert(0, "/tmp/pystubs")  # stub `supabase` package for import-only
 from tests.fake_supabase import FakeSupabase  # noqa: E402
 
 from app.models.health_report import CaseStatusUpdate  # noqa: E402
-from app.services import health_report_service, media_service, profile_service, vet_case_service  # noqa: E402
+from app.services import (  # noqa: E402
+    diagnostic_service,
+    escalation_service,
+    geo_service,
+    health_report_service,
+    media_service,
+    profile_service,
+    vet_case_service,
+)
 from app.services.health_report_service import HealthReportError  # noqa: E402
 from app.services.vet_case_service import VetCaseError  # noqa: E402
 
@@ -26,8 +34,20 @@ from app.services.vet_case_service import VetCaseError  # noqa: E402
 # get_supabase_admin`, which binds its own local name at import time — so
 # patching app.core.supabase_client.get_supabase_admin alone would not
 # reach these modules' already-bound references. Patch every module's own
-# copy instead.
-_MODULES_USING_SUPABASE_ADMIN = [health_report_service, media_service, profile_service, vet_case_service]
+# copy instead. geo_service is included because vet_case_service.list_cases
+# (Phase 6) now calls into it for district-scoping. diagnostic_service/
+# escalation_service are included because health_report_service.
+# build_report_detail (MAJOR PHASE 1) now always queries both to populate
+# HealthReportDetail.diagnostic_referrals/escalations.
+_MODULES_USING_SUPABASE_ADMIN = [
+    diagnostic_service,
+    escalation_service,
+    health_report_service,
+    media_service,
+    profile_service,
+    vet_case_service,
+    geo_service,
+]
 
 
 FARMER_A = "farmer-a"
@@ -308,6 +328,48 @@ class VetCaseManagementTestCase(unittest.TestCase):
         with self.assertRaises(media_service.MediaError) as ctx:
             media_service.delete_media(media.id, FARMER_B)
         self.assertEqual(ctx.exception.status_code, 404)
+
+    # -- media reachable through the report/case detail views (Bug Fix:
+    # reconnecting photo/video upload into the health-report workflow) ------
+
+    def test_media_visible_to_reporter_and_authorized_vet_in_report_detail(self):
+        _seed_report(self.fake, FARMER_A, status="UNDER_REVIEW", report_id="r1")
+        media_service.upload_media(
+            report_id="r1", farmer_id=FARMER_A, filename="cow.jpg",
+            content_type="image/jpeg", file_bytes=b"fake-bytes",
+        )
+        reporter_view = health_report_service.get_report_detail(
+            "r1", viewer_role="FARMER", viewer_user_id=FARMER_A
+        )
+        self.assertEqual(len(reporter_view.media), 1)
+
+        # Unclaimed UNDER_REVIEW case: visible (and its media with it) to any
+        # veterinarian, per _can_view.
+        vet_view = health_report_service.get_report_detail(
+            "r1", viewer_role="VETERINARIAN", viewer_user_id=VET_1
+        )
+        self.assertEqual(len(vet_view.media), 1)
+        self.assertEqual(vet_view.media[0].url, reporter_view.media[0].url)
+
+    def test_media_not_reachable_via_report_detail_for_unauthorized_vet(self):
+        _seed_report(self.fake, FARMER_A, status="UNDER_REVIEW", assigned_vet_id=VET_1, report_id="r1")
+        media_service.upload_media(
+            report_id="r1", farmer_id=FARMER_A, filename="cow.jpg",
+            content_type="image/jpeg", file_bytes=b"fake-bytes",
+        )
+        # A case already claimed by VET_1 is not VET_2's to view — the whole
+        # report detail (media included) must stay a 404, not just hide the
+        # media list.
+        with self.assertRaises(HealthReportError) as ctx:
+            health_report_service.get_report_detail("r1", viewer_role="VETERINARIAN", viewer_user_id=VET_2)
+        self.assertEqual(ctx.exception.status_code, 404)
+
+    def test_report_still_submittable_without_media(self):
+        # Bug Fix requirement: uploading media must remain entirely optional.
+        _seed_report(self.fake, FARMER_A, status="NEW", report_id="r1")
+        self.assertEqual(media_service.list_media_for_report("r1"), [])
+        detail = health_report_service.get_report_detail("r1", viewer_role="FARMER", viewer_user_id=FARMER_A)
+        self.assertEqual(detail.media, [])
 
 
 if __name__ == "__main__":

@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Navigate, useLocation } from 'react-router-dom'
+import { useTranslation } from 'react-i18next'
 
 import Alert from '../components/Alert'
 import AuthShell from '../components/AuthShell'
@@ -17,6 +18,7 @@ import { roleHomePath } from '../utils/roleHome'
  * them retry the same, idempotent profile-creation call.
  */
 export default function FinishSetupPage() {
+  const { t } = useTranslation()
   const { profile, profileError, retryProfileCreation, session, signOut } = useAuth()
   const location = useLocation()
   // SignupPage passes the originally-chosen role/language along when it has
@@ -44,29 +46,26 @@ export default function FinishSetupPage() {
       // On success, `profile` becomes non-null and the redirect above fires
       // on re-render.
     } catch {
-      setLocalError(
-        'Still could not set up your profile. Please check your connection and try again, ' +
-          'or contact support if this keeps happening.',
-      )
+      setLocalError(t('auth.finishSetup.retryFailed'))
     } finally {
       setBusy(false)
     }
   }
 
   return (
-    <AuthShell title="Finish setting up your account">
+    <AuthShell title={t('auth.finishSetup.title')}>
       <Alert variant="info">
-        Your login was created successfully, but we weren&apos;t able to finish setting up your
-        farmer profile{profileError ? `: ${profileError}` : '.'} This can happen if the
-        connection dropped partway through signup — nothing is broken, just try again below.
+        {profileError
+          ? t('auth.finishSetup.infoWithError', { error: profileError })
+          : t('auth.finishSetup.infoNoError')}
       </Alert>
       <div className="form">
         <label>
-          Full name
+          {t('auth.finishSetup.fullName')}
           <input value={fullName} onChange={(e) => setFullName(e.target.value)} />
         </label>
         <label>
-          Preferred language
+          {t('auth.finishSetup.preferredLanguage')}
           <select value={preferredLanguage} onChange={(e) => setPreferredLanguage(e.target.value)}>
             <option value="en">English</option>
             <option value="te">తెలుగు (Telugu)</option>
@@ -75,10 +74,10 @@ export default function FinishSetupPage() {
         </label>
         {localError && <Alert variant="error">{localError}</Alert>}
         <button type="button" onClick={() => void handleRetry()} disabled={busy}>
-          {busy ? 'Retrying…' : 'Retry setup'}
+          {busy ? t('auth.finishSetup.retrying') : t('auth.finishSetup.retry')}
         </button>
         <button type="button" className="button-secondary" onClick={() => void signOut()} disabled={busy}>
-          Sign out
+          {t('auth.finishSetup.signOut')}
         </button>
       </div>
     </AuthShell>

@@ -40,6 +40,13 @@ export type IconName =
   | 'bell'
   | 'trendingUp'
   | 'refresh'
+  | 'cloud'
+  | 'droplet'
+  | 'sun'
+  | 'storm'
+  | 'syringe'
+  | 'flask'
+  | 'building'
 
 interface IconProps {
   name: IconName
@@ -284,6 +291,68 @@ function paths(name: IconName) {
           <polyline points="20 4 20 9 15 9" />
           <path d="M19.5 12a7.5 7.5 0 0 1-12.8 5.3L4 15" />
           <polyline points="4 20 4 15 9 15" />
+        </>
+      )
+    case 'cloud':
+      return (
+        <path d="M7 18.5a4.3 4.3 0 0 1-.6-8.5 5.8 5.8 0 0 1 11.2-1.9A4.3 4.3 0 0 1 17.3 18.5H7Z" />
+      )
+    case 'droplet':
+      return (
+        <path d="M12 3.3s6.2 7.1 6.2 11.2a6.2 6.2 0 0 1-12.4 0C5.8 10.4 12 3.3 12 3.3Z" />
+      )
+    case 'sun':
+      return (
+        <>
+          <circle cx="12" cy="12" r="4.3" />
+          <line x1="12" y1="2.5" x2="12" y2="5" />
+          <line x1="12" y1="19" x2="12" y2="21.5" />
+          <line x1="4.2" y1="4.2" x2="6" y2="6" />
+          <line x1="18" y1="18" x2="19.8" y2="19.8" />
+          <line x1="2.5" y1="12" x2="5" y2="12" />
+          <line x1="19" y1="12" x2="21.5" y2="12" />
+          <line x1="4.2" y1="19.8" x2="6" y2="18" />
+          <line x1="18" y1="6" x2="19.8" y2="4.2" />
+        </>
+      )
+    case 'storm':
+      return (
+        <>
+          <path d="M7 15.5a4.3 4.3 0 0 1-.6-8.5 5.8 5.8 0 0 1 11.2-1.9A4.3 4.3 0 0 1 17.3 15.5H7Z" />
+          <polyline points="13 14.5 10.5 18.5 13.5 18.5 11 22.5" />
+        </>
+      )
+    case 'syringe':
+      return (
+        <>
+          <line x1="20" y1="4" x2="17" y2="7" />
+          <path d="M17.5 6.5 20 4l-1.5-1.5L16 5" />
+          <path d="M15.8 6.2 3.5 18.5V21h2.5L18.3 8.7Z" />
+          <line x1="12" y1="9" x2="14.5" y2="11.5" />
+          <line x1="9.3" y1="11.7" x2="11.8" y2="14.2" />
+        </>
+      )
+    case 'flask':
+      return (
+        <>
+          <path d="M10 3.5h4" />
+          <path d="M10.5 3.5v5.8L5.2 18a1.7 1.7 0 0 0 1.5 2.5h10.6a1.7 1.7 0 0 0 1.5-2.5l-5.3-8.7V3.5" />
+          <line x1="7.5" y1="14.5" x2="16.5" y2="14.5" />
+        </>
+      )
+    case 'building':
+      return (
+        <>
+          <rect x="4.5" y="3.5" width="11" height="17" rx="1.2" />
+          <line x1="8" y1="7.5" x2="8" y2="7.5" />
+          <line x1="11.5" y1="7.5" x2="11.5" y2="7.5" />
+          <line x1="8" y1="11" x2="8" y2="11" />
+          <line x1="11.5" y1="11" x2="11.5" y2="11" />
+          <line x1="8" y1="14.5" x2="8" y2="14.5" />
+          <line x1="11.5" y1="14.5" x2="11.5" y2="14.5" />
+          <path d="M15.5 9.5h3a1 1 0 0 1 1 1V20h-4" />
+          <line x1="9" y1="20" x2="9" y2="20.05" />
+          <rect x="8.3" y="17.5" width="2.4" height="3" />
         </>
       )
     default:

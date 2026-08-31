@@ -5,15 +5,18 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from app.auth.dependencies import AuthenticatedUser, require_profile, require_role
 from app.models.health_report import HealthReportCreate, HealthReportDetail, HealthReportListItem, HealthReportResponse
 from app.models.media import MediaOut
-from app.services import health_report_service, media_service
+from app.models.weather import WeatherContext
+from app.services import health_report_service, media_service, weather_service
 from app.services.health_report_service import HealthReportError
 from app.services.media_service import MediaError
 
 router = APIRouter(prefix="/health-reports", tags=["health-reports"])
 
-# Field workers may file reports on a farmer's behalf; officials use a
-# separate case-management view (not this submission/self-service surface).
-_REPORTER_ROLES = ("FARMER", "FIELD_WORKER")
+# Farmers file their own reports; officials use a separate case-management
+# view (not this submission/self-service surface). PARA_VET/VETERINARIAN
+# never submit a health report themselves either -- their workflows start
+# once assistance has been requested (see vet_case_service/para_vet_service).
+_REPORTER_ROLES = ("FARMER",)
 
 
 @router.post("", response_model=HealthReportResponse, status_code=201)
@@ -49,6 +52,27 @@ async def get_health_report(
         )
     except HealthReportError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+
+
+@router.get("/{report_id}/weather", response_model=WeatherContext)
+async def get_health_report_weather(
+    report_id: str, current: AuthenticatedUser = Depends(require_profile)
+) -> WeatherContext:
+    """Environmental context (Phase 7) for this report's actual incident
+    location — general livestock-care awareness only, never a diagnosis and
+    never fed back into triage. This reuses get_report_detail purely to
+    inherit its existing authorization check (the same "can this viewer see
+    THIS report" rule, including the 404-not-403 privacy behaviour); no new
+    access-control logic is introduced by this endpoint. Fetched separately
+    from the report detail itself so a slow/unavailable weather provider can
+    never delay or block loading the report."""
+    try:
+        detail = health_report_service.get_report_detail(
+            report_id, viewer_role=current.profile.role, viewer_user_id=current.user_id
+        )
+    except HealthReportError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    return weather_service.get_weather_context(detail.location.id)
 
 
 @router.post("/{report_id}/request-assistance", response_model=HealthReportDetail)

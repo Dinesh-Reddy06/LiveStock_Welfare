@@ -78,3 +78,32 @@ def delete_herd(owner_id: str, herd_id: str) -> None:
     get_herd(owner_id, herd_id)
     supabase = get_supabase_admin()
     supabase.table("herds").delete().eq("id", herd_id).eq("owner_id", owner_id).execute()
+
+
+# ---------------------------------------------------------------------------
+# MAJOR PHASE 1: professional (vet/para-vet) read access — mirrors
+# animal_service.get_animal_for_viewer/animal_exists exactly. OFFICIAL stays
+# excluded: aggregate surveillance only, never individual herd records.
+# ---------------------------------------------------------------------------
+
+_PROFESSIONAL_ROLES = ("VETERINARIAN", "PARA_VET")
+
+
+def get_herd_for_viewer(viewer_role: str, viewer_id: str, herd_id: str) -> HerdOut:
+    supabase = get_supabase_admin()
+    result = supabase.table("herds").select("*").eq("id", herd_id).maybe_single().execute()
+    if not result or not result.data:
+        raise HerdNotFoundError(herd_id)
+    herd = HerdOut(**result.data)
+    if viewer_role == "FARMER":
+        if herd.owner_id != viewer_id:
+            raise HerdNotFoundError(herd_id)
+    elif viewer_role not in _PROFESSIONAL_ROLES:
+        raise HerdNotFoundError(herd_id)
+    return herd
+
+
+def herd_exists(herd_id: str) -> bool:
+    supabase = get_supabase_admin()
+    result = supabase.table("herds").select("id").eq("id", herd_id).maybe_single().execute()
+    return bool(result and result.data)

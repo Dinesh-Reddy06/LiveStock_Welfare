@@ -4,7 +4,7 @@ from typing import Optional
 
 from pydantic import BaseModel, Field, field_validator
 
-VALID_ROLES = ("FARMER", "VETERINARIAN", "FIELD_WORKER", "OFFICIAL")
+VALID_ROLES = ("FARMER", "VETERINARIAN", "OFFICIAL", "PARA_VET")
 
 # Deliberately loose: this only guards against obviously-invalid input (e.g.
 # random text), not a specific national numbering plan. Farmers may enter a

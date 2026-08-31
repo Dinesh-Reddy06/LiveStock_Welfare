@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 
 import type { Symptom } from '../types'
 import Icon from './Icon'
@@ -18,6 +19,7 @@ interface Props {
  * `symptoms` prop only — no new API calls).
  */
 export default function SymptomSelector({ symptoms, selectedIds, onChange }: Props) {
+  const { t } = useTranslation()
   const [filter, setFilter] = useState('')
 
   function toggle(id: string) {
@@ -51,16 +53,16 @@ export default function SymptomSelector({ symptoms, selectedIds, onChange }: Pro
             type="text"
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
-            placeholder="Filter symptoms…"
-            aria-label="Filter symptoms"
+            placeholder={t('symptomSelector.filterPlaceholder')}
+            aria-label={t('symptomSelector.filterAria')}
           />
         </label>
-        <span className="symptom-selected-count">
-          {selectedIds.length} selected
-        </span>
+        <span className="symptom-selected-count">{t('symptomSelector.selectedCount', { count: selectedIds.length })}</span>
       </div>
 
-      {Object.keys(grouped).length === 0 && <p className="symptom-empty">No symptoms match “{filter}”.</p>}
+      {Object.keys(grouped).length === 0 && (
+        <p className="symptom-empty">{t('symptomSelector.noMatches', { query: filter })}</p>
+      )}
 
       {Object.entries(grouped).map(([category, items]) => (
         <div key={category} className="symptom-group">

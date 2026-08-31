@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { useTranslation } from 'react-i18next'
 
 import { apiClient, ApiError } from '../api/apiClient'
 import Alert from '../components/Alert'
@@ -9,8 +10,8 @@ import EmptyState from '../components/EmptyState'
 import Icon from '../components/Icon'
 import PageHeader from '../components/PageHeader'
 import UrgencyBadge from '../components/UrgencyBadge'
-import type { HealthReportDetail, VetCaseListItem } from '../types'
-import { STATUS_BADGE_TONE, STATUS_LABEL } from '../utils/caseStatus'
+import type { DistrictAssignment, HealthReportDetail, VetCaseListItem } from '../types'
+import { STATUS_BADGE_TONE, statusLabel } from '../utils/caseStatus'
 
 function formatDate(iso: string): string {
   return new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
@@ -23,16 +24,17 @@ interface CaseCardProps {
 }
 
 function CaseCard({ item, claimingId, onClaim }: CaseCardProps) {
+  const { t } = useTranslation()
   return (
     <Card>
       <div className="vet-case-card">
         <div className="vet-case-card-top">
           <UrgencyBadge level={item.triage_level} />
-          <Badge tone={STATUS_BADGE_TONE[item.status]}>{STATUS_LABEL[item.status]}</Badge>
+          <Badge tone={STATUS_BADGE_TONE[item.status]}>{statusLabel(t, item.status)}</Badge>
         </div>
         <Link to={`/vet/cases/${item.id}`} className="vet-case-card-title">
-          {item.animal_type} — {item.affected_count} affected
-          {item.death_count > 0 ? `, ${item.death_count} death(s)` : ''}
+          {t('vetCaseDetail.caseHeading', { animalType: item.animal_type, count: item.affected_count })}
+          {item.death_count > 0 ? t('vetCaseDetail.deathsSuffix', { count: item.death_count }) : ''}
         </Link>
         <p className="vet-case-card-meta">
           <Icon name="user" size={13} /> {item.reporter_full_name}
@@ -45,12 +47,12 @@ function CaseCard({ item, claimingId, onClaim }: CaseCardProps) {
         </p>
         <div className="vet-case-card-actions">
           <Link to={`/vet/cases/${item.id}`} className="button-secondary">
-            Review case
+            {t('vetDashboard.reviewCase')}
           </Link>
           {item.status === 'UNDER_REVIEW' && !item.assigned_to_me && (
             <button type="button" onClick={() => onClaim(item.id)} disabled={claimingId === item.id}>
               <Icon name="checkCircle" size={15} />
-              {claimingId === item.id ? 'Claiming…' : 'Claim case'}
+              {claimingId === item.id ? t('common.claiming') : t('vetDashboard.claimCase')}
             </button>
           )}
         </div>
@@ -63,11 +65,16 @@ function CaseCard({ item, claimingId, onClaim }: CaseCardProps) {
  * case this vet has personally claimed, prioritized by triage severity —
  * a dedicated view, deliberately distinct from the farmer dashboard. */
 export default function VetDashboardPage() {
+  const { t } = useTranslation()
   const [cases, setCases] = useState<VetCaseListItem[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [claimingId, setClaimingId] = useState<string | null>(null)
   const [claimError, setClaimError] = useState<string | null>(null)
+  // Phase 6: shown so it's clear at a glance whether this queue is scoped
+  // to specific districts or (an empty list) showing every district —
+  // null while still loading.
+  const [myDistricts, setMyDistricts] = useState<string[] | null>(null)
 
   async function load() {
     setError(null)
@@ -75,7 +82,7 @@ export default function VetDashboardPage() {
       const list = await apiClient.get<VetCaseListItem[]>('/vet/cases')
       setCases(list)
     } catch {
-      setError('Could not load cases. Please check your connection and try again.')
+      setError(t('vetDashboard.loadError'))
     } finally {
       setLoading(false)
     }
@@ -83,6 +90,11 @@ export default function VetDashboardPage() {
 
   useEffect(() => {
     void load()
+    apiClient
+      .get<DistrictAssignment>('/vet/service-areas')
+      .then((assignment) => setMyDistricts(assignment.districts))
+      .catch(() => setMyDistricts(null))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   async function handleClaim(caseId: string) {
@@ -93,9 +105,7 @@ export default function VetDashboardPage() {
       await load()
     } catch (err) {
       setClaimError(
-        err instanceof ApiError
-          ? String(err.detail ?? err.message)
-          : 'Could not claim this case — it may have just been claimed by another veterinarian.',
+        err instanceof ApiError ? String(err.detail ?? err.message) : t('vetDashboard.claimError'),
       )
     } finally {
       setClaimingId(null)
@@ -107,20 +117,26 @@ export default function VetDashboardPage() {
 
   return (
     <div className="page">
-      <PageHeader
-        title="Veterinary cases"
-        description="Assistance requests from farmers, prioritized by triage severity."
-      />
+      <PageHeader title={t('vetDashboard.heading')} description={t('vetDashboard.description')} />
 
-      {loading && <p className="loading-text">Loading…</p>}
+      {myDistricts && (
+        <p className="section-hint">
+          {myDistricts.length === 0
+            ? t('vetDashboard.showingEveryDistrict')
+            : t('vetDashboard.showingDistricts', { districts: myDistricts.join(', ') })}{' '}
+          <Link to="/profile">{t('vetDashboard.editServiceAreas')}</Link>
+        </p>
+      )}
+
+      {loading && <p className="loading-text">{t('common.loading')}</p>}
       {error && <Alert variant="error">{error}</Alert>}
       {claimError && <Alert variant="error">{claimError}</Alert>}
 
       {!loading && !error && cases.length === 0 && (
         <EmptyState
           icon="stethoscope"
-          title="No cases right now"
-          description="New assistance requests from farmers will appear here, prioritized by severity."
+          title={t('vetDashboard.emptyTitle')}
+          description={t('vetDashboard.emptyDescription')}
         />
       )}
 
@@ -128,7 +144,7 @@ export default function VetDashboardPage() {
         <div>
           <h2 className="section-heading">
             <Icon name="alertTriangle" size={17} />
-            Unclaimed requests ({unclaimed.length})
+            {t('vetDashboard.unclaimedHeading', { count: unclaimed.length })}
           </h2>
           <div className="vet-case-grid">
             {unclaimed.map((item) => (
@@ -142,7 +158,7 @@ export default function VetDashboardPage() {
         <div>
           <h2 className="section-heading">
             <Icon name="user" size={17} />
-            My cases ({mine.length})
+            {t('vetDashboard.myCasesHeading', { count: mine.length })}
           </h2>
           <div className="vet-case-grid">
             {mine.map((item) => (

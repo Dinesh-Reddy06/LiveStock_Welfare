@@ -1,3 +1,5 @@
+import { useTranslation } from 'react-i18next'
+
 import type { MediaItem } from '../types'
 import Icon from './Icon'
 
@@ -13,8 +15,9 @@ interface MediaGalleryProps {
  * are short-lived (10 min) — this simply renders whatever the caller just
  * fetched; it does not attempt to refresh them itself. */
 export default function MediaGallery({ media, onDelete, deletingId }: MediaGalleryProps) {
+  const { t } = useTranslation()
   if (media.length === 0) {
-    return <p className="section-hint">No photos or videos attached yet.</p>
+    return <p className="section-hint">{t('media.noneAttached')}</p>
   }
 
   return (
@@ -32,7 +35,7 @@ export default function MediaGallery({ media, onDelete, deletingId }: MediaGalle
               className="media-tile-remove"
               onClick={() => onDelete(item.id)}
               disabled={deletingId === item.id}
-              aria-label="Remove this file"
+              aria-label={t('media.removeAria')}
             >
               <Icon name="trash" size={14} />
             </button>

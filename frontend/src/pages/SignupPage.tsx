@@ -1,5 +1,7 @@
 import { type FormEvent, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
+import { useTranslation } from 'react-i18next'
+import type { TFunction } from 'i18next'
 
 import Alert from '../components/Alert'
 import AuthShell from '../components/AuthShell'
@@ -7,24 +9,31 @@ import { useAuth } from '../context/AuthContext'
 import type { Role } from '../types'
 import { roleHomePath } from '../utils/roleHome'
 
-// Self-service signup is offered for the three roles that make sense
-// without an admin provisioning step: farmers (the primary users),
-// veterinarians (needed so the Vet Assistance & Case Management workflow
-// can be demonstrated end-to-end), and officials (so the Community
-// Surveillance dashboard can likewise be tried end-to-end). FIELD_WORKER
-// accounts are out of scope here — those would realistically be
-// provisioned differently, not self-signed-up.
-const SIGNUP_ROLES: { value: Role; label: string; description: string }[] = [
-  { value: 'FARMER', label: 'Farmer', description: 'Report animal health issues and track your herd.' },
-  { value: 'VETERINARIAN', label: 'Veterinarian', description: 'Review and handle veterinary assistance cases.' },
-  {
-    value: 'OFFICIAL',
-    label: 'Official',
-    description: 'Monitor community-level disease surveillance and early-warning alerts.',
-  },
-]
+// Self-service signup covers all four Requirements Lock roles: farmers (the
+// primary users), veterinarians (needed so the Vet Assistance & Case
+// Management workflow can be demonstrated end-to-end), officials (so the
+// Community Surveillance dashboard can likewise be tried end-to-end), and
+// para-veterinary workers, for the same "demonstrate the workflow
+// end-to-end" reason as vets/officials.
+function signupRoles(t: TFunction): { value: Role; label: string; description: string }[] {
+  return [
+    { value: 'FARMER', label: t('auth.signup.roleFarmerLabel'), description: t('auth.signup.roleFarmerDescription') },
+    { value: 'VETERINARIAN', label: t('auth.signup.roleVetLabel'), description: t('auth.signup.roleVetDescription') },
+    {
+      value: 'PARA_VET',
+      label: t('auth.signup.roleParaVetLabel'),
+      description: t('auth.signup.roleParaVetDescription'),
+    },
+    {
+      value: 'OFFICIAL',
+      label: t('auth.signup.roleOfficialLabel'),
+      description: t('auth.signup.roleOfficialDescription'),
+    },
+  ]
+}
 
 export default function SignupPage() {
+  const { t } = useTranslation()
   const { signUp } = useAuth()
   const navigate = useNavigate()
   const [role, setRole] = useState<Role>('FARMER')
@@ -35,6 +44,8 @@ export default function SignupPage() {
   const [preferredLanguage, setPreferredLanguage] = useState('en')
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+
+  const signupRoleOptions = signupRoles(t)
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
@@ -61,17 +72,17 @@ export default function SignupPage() {
     } catch (err) {
       // A real signup failure (e.g. email already registered) — nothing was
       // created, so it's safe to show this directly on the form.
-      setError(err instanceof Error ? err.message : 'Signup failed. Please try again.')
+      setError(err instanceof Error ? err.message : t('auth.signup.failed'))
     } finally {
       setSubmitting(false)
     }
   }
 
   return (
-    <AuthShell title="Create an account" subtitle="Choose your role to get started.">
+    <AuthShell title={t('auth.signup.title')} subtitle={t('auth.signup.subtitle')}>
       <form onSubmit={handleSubmit} className="form">
         <div className="radio-group" role="radiogroup" aria-label="Account type">
-          {SIGNUP_ROLES.map((option) => (
+          {signupRoleOptions.map((option) => (
             <label
               key={option.value}
               className={`radio-chip${role === option.value ? ' radio-chip-selected' : ''}`}
@@ -89,11 +100,11 @@ export default function SignupPage() {
         </div>
 
         <label>
-          Full name
+          {t('auth.signup.fullName')}
           <input value={fullName} onChange={(e) => setFullName(e.target.value)} required />
         </label>
         <label>
-          Email
+          {t('auth.signup.email')}
           <input
             type="email"
             value={email}
@@ -103,7 +114,7 @@ export default function SignupPage() {
           />
         </label>
         <label>
-          Password
+          {t('auth.signup.password')}
           <input
             type="password"
             value={password}
@@ -114,7 +125,7 @@ export default function SignupPage() {
           />
         </label>
         <label>
-          Preferred language
+          {t('auth.signup.preferredLanguage')}
           <select value={preferredLanguage} onChange={(e) => setPreferredLanguage(e.target.value)}>
             <option value="en">English</option>
             <option value="te">తెలుగు (Telugu)</option>
@@ -122,22 +133,22 @@ export default function SignupPage() {
           </select>
         </label>
         <label>
-          Phone number (optional)
+          {t('auth.signup.phoneNumber')}
           <input
             type="tel"
             value={phoneNumber}
             onChange={(e) => setPhoneNumber(e.target.value)}
-            placeholder={role === 'FARMER' ? 'For follow-up on your reports' : 'Optional contact number'}
+            placeholder={role === 'FARMER' ? t('auth.signup.phonePlaceholderFarmer') : t('auth.signup.phonePlaceholderOther')}
             autoComplete="tel"
           />
         </label>
         {error && <Alert variant="error">{error}</Alert>}
         <button type="submit" disabled={submitting}>
-          {submitting ? 'Creating account…' : 'Sign up'}
+          {submitting ? t('auth.signup.submitting') : t('auth.signup.submit')}
         </button>
       </form>
       <p className="auth-switch">
-        Already have an account? <Link to="/login">Log in</Link>
+        {t('auth.signup.haveAccount')} <Link to="/login">{t('auth.signup.logIn')}</Link>
       </p>
     </AuthShell>
   )
