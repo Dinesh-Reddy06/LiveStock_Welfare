@@ -20,6 +20,7 @@ sys.path.insert(0, "/tmp/pystubs")  # stub `supabase` package for import-only
 from tests.fake_supabase import FakeSupabase  # noqa: E402
 
 from app.models.care import TreatmentCreate, VaccinationCreate  # noqa: E402
+from app.models.health_report import FieldVisitNoteCreate  # noqa: E402
 from app.services import (  # noqa: E402
     animal_service,
     care_service,
@@ -270,7 +271,9 @@ class ParaVetBoundaryTestCase(unittest.TestCase):
 
     def test_field_visit_note_never_changes_the_reports_own_status(self):
         _seed_report(self.fake, "r1", status="UNDER_REVIEW")
-        detail = para_vet_service.add_field_visit_note("r1", PARA_VET_1, "Checked on the herd, looks stable.")
+        detail = para_vet_service.add_field_visit_note(
+            "r1", PARA_VET_1, FieldVisitNoteCreate(notes="Checked on the herd, looks stable.")
+        )
         self.assertEqual(detail.status, "UNDER_REVIEW")  # unchanged — still not INVESTIGATING/RESOLVED
         field_visit_updates = [u for u in detail.case_updates if u.status == "FIELD_VISIT"]
         self.assertEqual(len(field_visit_updates), 1)
@@ -279,8 +282,67 @@ class ParaVetBoundaryTestCase(unittest.TestCase):
     def test_field_visit_note_rejected_for_a_case_the_para_vet_cannot_view(self):
         _seed_report(self.fake, "r1", status="NEW")
         with self.assertRaises(HealthReportError) as ctx:
-            para_vet_service.add_field_visit_note("r1", PARA_VET_1, "note")
+            para_vet_service.add_field_visit_note("r1", PARA_VET_1, FieldVisitNoteCreate(notes="note"))
         self.assertEqual(ctx.exception.status_code, 404)
+
+    def test_field_visit_vaccination_creates_a_real_vaccination_record(self):
+        # req #12/#13: a Yes on "vaccination given" during a field visit
+        # must show up in the animal's real vaccination history, not just as
+        # free-text inside the note.
+        _seed_report(self.fake, "r1", status="UNDER_REVIEW", animal_id=ANIMAL_ID)
+        para_vet_service.add_field_visit_note(
+            "r1",
+            PARA_VET_1,
+            FieldVisitNoteCreate(
+                notes="Field visit — vaccinated during rounds.",
+                vaccination_given=True,
+                vaccine_name="FMD",
+                vaccination_date="2026-03-01",
+            ),
+        )
+        records = care_service.list_vaccinations_for_animal("FARMER", FARMER_A, ANIMAL_ID)
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0].vaccine_name, "FMD")
+        self.assertEqual(records[0].administered_by, PARA_VET_1)
+
+    def test_field_visit_first_aid_creates_a_real_treatment_record(self):
+        _seed_report(self.fake, "r1", status="UNDER_REVIEW", animal_id=ANIMAL_ID)
+        para_vet_service.add_field_visit_note(
+            "r1",
+            PARA_VET_1,
+            FieldVisitNoteCreate(
+                notes="Field visit — bandaged a leg wound.",
+                first_aid_given=True,
+                first_aid_details="Cleaned and bandaged leg wound",
+            ),
+        )
+        records = care_service.list_treatments_for_animal("FARMER", FARMER_A, ANIMAL_ID)
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0].treatment_description, "Cleaned and bandaged leg wound")
+        self.assertEqual(records[0].related_report_id, "r1")
+
+    def test_field_visit_note_still_saves_when_report_has_no_animal_or_herd(self):
+        # No linked animal/herd -- there's nothing to attach a care record
+        # to, so this must not raise; the free-text note is still saved.
+        _seed_report(self.fake, "r1", status="UNDER_REVIEW")
+        detail = para_vet_service.add_field_visit_note(
+            "r1",
+            PARA_VET_1,
+            FieldVisitNoteCreate(notes="General note", vaccination_given=True, vaccine_name="FMD"),
+        )
+        self.assertTrue(any(u.status == "FIELD_VISIT" for u in detail.case_updates))
+
+    def test_vaccination_given_without_vaccine_name_rejected(self):
+        from pydantic import ValidationError
+
+        with self.assertRaises(ValidationError):
+            FieldVisitNoteCreate(notes="note", vaccination_given=True)
+
+    def test_first_aid_given_without_details_rejected(self):
+        from pydantic import ValidationError
+
+        with self.assertRaises(ValidationError):
+            FieldVisitNoteCreate(notes="note", first_aid_given=True)
 
     def test_para_vet_module_has_no_path_to_diagnostics_or_escalation(self):
         # Structural guarantee, not just a behavioural one: serious-case

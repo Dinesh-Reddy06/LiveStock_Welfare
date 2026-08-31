@@ -3,9 +3,10 @@ import { Navigate, useLocation } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 
 import Alert from '../components/Alert'
+import AddressFields, { emptyAddress, isAddressComplete } from '../components/AddressFields'
 import AuthShell from '../components/AuthShell'
 import { useAuth } from '../context/AuthContext'
-import type { Role } from '../types'
+import type { Address, Role } from '../types'
 import { roleHomePath } from '../utils/roleHome'
 
 /**
@@ -16,17 +17,27 @@ import { roleHomePath } from '../utils/roleHome'
  * user on a broken dashboard — or a "profile not found" error with no way
  * forward — this screen explains what happened in plain language and lets
  * them retry the same, idempotent profile-creation call.
+ *
+ * req #1: the backend's ProfileCreate now requires a phone number and a
+ * complete own address, same as normal signup — so this retry screen must
+ * collect them too (SignupPage carries the values the user already typed
+ * along in navigation state so they aren't asked twice, but they stay
+ * editable here in case that's what needs fixing before the retry works).
  */
 export default function FinishSetupPage() {
   const { t } = useTranslation()
   const { profile, profileError, retryProfileCreation, session, signOut } = useAuth()
   const location = useLocation()
-  // SignupPage passes the originally-chosen role/language along when it has
-  // to route here — falls back to FARMER if this screen was reached another
-  // way (e.g. a stale bookmark).
-  const pending = (location.state as { role?: Role; preferredLanguage?: string } | null) ?? {}
+  // SignupPage passes the originally-chosen role/language/phone/address
+  // along when it has to route here — falls back to FARMER/empty if this
+  // screen was reached another way (e.g. a stale bookmark).
+  const pending =
+    (location.state as { role?: Role; preferredLanguage?: string; phoneNumber?: string; address?: Address } | null) ??
+    {}
   const [fullName, setFullName] = useState('')
   const [preferredLanguage, setPreferredLanguage] = useState(pending.preferredLanguage ?? 'en')
+  const [phoneNumber, setPhoneNumber] = useState(pending.phoneNumber ?? '')
+  const [address, setAddress] = useState<Address>(pending.address ?? emptyAddress())
   const [busy, setBusy] = useState(false)
   const [localError, setLocalError] = useState<string | null>(null)
 
@@ -34,14 +45,23 @@ export default function FinishSetupPage() {
   if (profile) return <Navigate to={roleHomePath(profile.role)} replace />
 
   async function handleRetry() {
-    setBusy(true)
     setLocalError(null)
+    if (!phoneNumber.trim()) {
+      setLocalError(t('auth.signup.phoneRequired'))
+      return
+    }
+    if (!isAddressComplete(address)) {
+      setLocalError(t('auth.signup.addressRequired'))
+      return
+    }
+    setBusy(true)
     try {
       await retryProfileCreation({
         fullName: fullName.trim() || 'Farmer',
         role: pending.role ?? 'FARMER',
-        locationId: null,
+        address,
         preferredLanguage,
+        phoneNumber: phoneNumber.trim(),
       })
       // On success, `profile` becomes non-null and the redirect above fires
       // on re-render.
@@ -72,6 +92,22 @@ export default function FinishSetupPage() {
             <option value="hi">हिन्दी (Hindi)</option>
           </select>
         </label>
+        <label>
+          {t('auth.signup.phoneNumber')}
+          <input
+            type="tel"
+            value={phoneNumber}
+            onChange={(e) => setPhoneNumber(e.target.value)}
+            autoComplete="tel"
+            required
+          />
+        </label>
+        <h2 className="section-heading" style={{ fontSize: '0.95rem' }}>
+          {t('auth.signup.addressHeading')}
+        </h2>
+        <p className="section-hint">{t('auth.signup.addressHint')}</p>
+        <AddressFields value={address} onChange={setAddress} />
+
         {localError && <Alert variant="error">{localError}</Alert>}
         <button type="button" onClick={() => void handleRetry()} disabled={busy}>
           {busy ? t('auth.finishSetup.retrying') : t('auth.finishSetup.retry')}

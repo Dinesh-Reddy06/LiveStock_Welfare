@@ -4,24 +4,29 @@ import { useTranslation } from 'react-i18next'
 
 import { apiClient, ApiError } from '../api/apiClient'
 import Alert from '../components/Alert'
+import AddressFields, { addressFromLocation, emptyAddress, isAddressComplete } from '../components/AddressFields'
 import Card from '../components/Card'
 import Icon from '../components/Icon'
-import type { Animal, AnimalInput, AnimalType, LocationOption } from '../types'
+import { useAuth } from '../context/AuthContext'
+import type { Address, Animal, AnimalInput, AnimalType } from '../types'
 
 const ANIMAL_TYPES: AnimalType[] = ['CATTLE', 'BUFFALO', 'GOAT', 'SHEEP', 'POULTRY', 'OTHER']
 
 export default function AnimalFormPage() {
   const { t } = useTranslation()
+  const { profile } = useAuth()
   const { animalId } = useParams<{ animalId?: string }>()
   const isEditing = Boolean(animalId)
   const navigate = useNavigate()
 
-  const [locations, setLocations] = useState<LocationOption[]>([])
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(Boolean(animalId))
   const [loadError, setLoadError] = useState<string | null>(null)
 
   const [animalType, setAnimalType] = useState<AnimalType>('CATTLE')
-  const [locationId, setLocationId] = useState('')
+  // req #5: the animal's own address — free-text Village/Block/District/
+  // State, editable, and prefilled from the farmer's own profile address
+  // when adding a new animal (never a dropdown of other users' addresses).
+  const [address, setAddress] = useState<Address>(emptyAddress())
   const [nameOrTag, setNameOrTag] = useState('')
   const [dateOfBirth, setDateOfBirth] = useState('')
   const [approximateAge, setApproximateAge] = useState<string>('')
@@ -30,26 +35,24 @@ export default function AnimalFormPage() {
   const [formError, setFormError] = useState<string | null>(null)
 
   useEffect(() => {
+    if (!animalId) {
+      // New animal: prefill from the farmer's own saved address, still
+      // fully editable (e.g. the animal is actually kept somewhere else).
+      if (profile?.address) setAddress(addressFromLocation(profile.address))
+      return
+    }
     let cancelled = false
     async function load() {
       try {
-        const locationList = await apiClient.get<LocationOption[]>('/reference/locations')
+        const animal = await apiClient.get<Animal>(`/animals/${animalId}`)
         if (cancelled) return
-        setLocations(locationList)
-
-        if (animalId) {
-          const animal = await apiClient.get<Animal>(`/animals/${animalId}`)
-          if (cancelled) return
-          setAnimalType(animal.animal_type)
-          setLocationId(animal.location_id)
-          setNameOrTag(animal.name_or_tag ?? '')
-          setDateOfBirth(animal.date_of_birth ?? '')
-          setApproximateAge(
-            animal.approximate_age_years !== null ? String(animal.approximate_age_years) : '',
-          )
-        } else if (locationList.length > 0) {
-          setLocationId(locationList[0].id)
-        }
+        setAnimalType(animal.animal_type)
+        setAddress(addressFromLocation(animal.address))
+        setNameOrTag(animal.name_or_tag ?? '')
+        setDateOfBirth(animal.date_of_birth ?? '')
+        setApproximateAge(
+          animal.approximate_age_years !== null ? String(animal.approximate_age_years) : '',
+        )
       } catch {
         if (!cancelled) setLoadError(t('animalForm.loadError'))
       } finally {
@@ -60,14 +63,14 @@ export default function AnimalFormPage() {
     return () => {
       cancelled = true
     }
-  }, [animalId, t])
+  }, [animalId, profile, t])
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
     setFormError(null)
 
-    if (!locationId) {
-      setFormError(t('animalForm.selectLocationError'))
+    if (!isAddressComplete(address)) {
+      setFormError(t('auth.signup.addressRequired'))
       return
     }
     if (dateOfBirth && approximateAge) {
@@ -77,7 +80,7 @@ export default function AnimalFormPage() {
 
     const payload: AnimalInput = {
       animal_type: animalType,
-      location_id: locationId,
+      address,
       name_or_tag: nameOrTag.trim() || null,
       date_of_birth: dateOfBirth || null,
       approximate_age_years: approximateAge ? Number(approximateAge) : null,
@@ -135,16 +138,10 @@ export default function AnimalFormPage() {
               />
             </label>
 
-            <label>
+            <h2 className="section-heading" style={{ fontSize: '0.95rem' }}>
               {t('animalForm.location')}
-              <select value={locationId} onChange={(e) => setLocationId(e.target.value)}>
-                {locations.map((loc) => (
-                  <option key={loc.id} value={loc.id}>
-                    {loc.village}, {loc.district}, {loc.state}
-                  </option>
-                ))}
-              </select>
-            </label>
+            </h2>
+            <AddressFields value={address} onChange={setAddress} />
 
             <div className="form-row">
               <label>

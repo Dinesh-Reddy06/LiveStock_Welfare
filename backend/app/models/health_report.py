@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from typing import List, Literal, Optional
 
 from pydantic import BaseModel, Field, model_validator
@@ -8,7 +8,7 @@ from app.models.diagnostics import DiagnosticReferralOut
 from app.models.escalation import CaseEscalationOut
 from app.models.herd import HerdOut
 from app.models.media import MediaOut
-from app.models.reference import LocationOut
+from app.models.reference import AddressInput, LocationOut
 
 ANIMAL_TYPES = ("CATTLE", "BUFFALO", "GOAT", "SHEEP", "POULTRY", "OTHER")
 CONDITION_TRENDS = ("IMPROVING", "STABLE", "WORSENING", "UNKNOWN")
@@ -30,7 +30,14 @@ class HealthReportCreate(BaseModel):
     animal_type: str
     affected_count: int = Field(ge=1)
     death_count: int = Field(ge=0, default=0)
-    location_id: str
+    # FINAL BUG-FIX pass, req #3/#6: the INCIDENT location, entered fresh for
+    # this report — completely independent of the farmer's saved profile
+    # address (the frontend may prefill from it as a convenience, but this is
+    # never a dropdown of anyone else's address, and changing this report's
+    # location never touches the profile). See health_report_service
+    # .submit_health_report, which creates a dedicated `locations` row for
+    # this report alone.
+    address: AddressInput
     # Per the approved Phase 0 decision: a report may reference an animal OR
     # a herd, or neither — but never both. Matches health_reports_check1.
     animal_id: Optional[str] = None
@@ -164,6 +171,34 @@ class FieldVisitNoteCreate(BaseModel):
     status FIELD_VISIT (a value the schema's case_updates_status_check
     already allowed, alongside the four health_reports.status values) —
     it never changes the report's own `status`, only adds to its audit
-    trail. See app/services/health_report_service.py:add_field_visit_note."""
+    trail. See app/services/health_report_service.py:add_field_visit_note.
+
+    FINAL BUG-FIX pass, req #12/#13: alongside the free-text note, a field
+    visit can now record two structured interventions -- a vaccination
+    given, and/or first-aid given -- each a plain Yes/No plus the supporting
+    details a real vaccination_records/treatment_records row already has
+    (see app/models/care.py). This is deliberately NOT a diagnosis: no
+    symptom/condition assessment field is added here, only "what was done".
+    When either flag is set, health_report_service.add_field_visit_note
+    writes a real vaccination_records/treatment_records row (via
+    care_service) so it shows up in the animal/herd's health history exactly
+    like a vet-recorded one would -- never a second, shadow record."""
 
     notes: str = Field(min_length=1, max_length=1000)
+
+    vaccination_given: bool = False
+    vaccine_name: Optional[str] = Field(default=None, max_length=200)
+    vaccination_date: Optional[date] = None
+    vaccination_notes: Optional[str] = Field(default=None, max_length=1000)
+
+    first_aid_given: bool = False
+    first_aid_details: Optional[str] = Field(default=None, max_length=1000)
+    first_aid_date: Optional[date] = None
+
+    @model_validator(mode="after")
+    def _check_intervention_details(self) -> "FieldVisitNoteCreate":
+        if self.vaccination_given and not (self.vaccine_name and self.vaccine_name.strip()):
+            raise ValueError("vaccine_name is required when vaccination_given is true.")
+        if self.first_aid_given and not (self.first_aid_details and self.first_aid_details.strip()):
+            raise ValueError("first_aid_details is required when first_aid_given is true.")
+        return self

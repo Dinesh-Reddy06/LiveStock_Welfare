@@ -113,7 +113,10 @@ export default function VetDashboardPage() {
   }
 
   const unclaimed = cases.filter((c) => c.status === 'UNDER_REVIEW' && !c.assigned_to_me)
-  const mine = cases.filter((c) => c.assigned_to_me)
+  // req #14: active vs resolved must be separate navigation, driven by the
+  // real backend `status` — never a client-side guess.
+  const mineActive = cases.filter((c) => c.assigned_to_me && c.status !== 'RESOLVED')
+  const mineResolved = cases.filter((c) => c.assigned_to_me && c.status === 'RESOLVED')
 
   return (
     <div className="page">
@@ -154,14 +157,28 @@ export default function VetDashboardPage() {
         </div>
       )}
 
-      {mine.length > 0 && (
+      {mineActive.length > 0 && (
         <div>
           <h2 className="section-heading">
             <Icon name="user" size={17} />
-            {t('vetDashboard.myCasesHeading', { count: mine.length })}
+            {t('vetDashboard.myCasesHeading', { count: mineActive.length })}
           </h2>
           <div className="vet-case-grid">
-            {mine.map((item) => (
+            {mineActive.map((item) => (
+              <CaseCard key={item.id} item={item} claimingId={claimingId} onClaim={(id) => void handleClaim(id)} />
+            ))}
+          </div>
+        </div>
+      )}
+
+      {mineResolved.length > 0 && (
+        <div>
+          <h2 className="section-heading">
+            <Icon name="checkCircle" size={17} />
+            {t('vetDashboard.myResolvedCasesHeading', { count: mineResolved.length })}
+          </h2>
+          <div className="vet-case-grid">
+            {mineResolved.map((item) => (
               <CaseCard key={item.id} item={item} claimingId={claimingId} onClaim={(id) => void handleClaim(id)} />
             ))}
           </div>

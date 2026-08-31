@@ -14,6 +14,7 @@ production code).
 """
 from __future__ import annotations
 
+import re
 import uuid
 from copy import deepcopy
 from datetime import datetime, timezone
@@ -76,6 +77,10 @@ class _Query:
         self._filters.append(("in", col, vals))
         return self
 
+    def ilike(self, col, pattern):
+        self._filters.append(("ilike", col, pattern))
+        return self
+
     def gte(self, col, val):
         self._filters.append(("gte", col, val))
         return self
@@ -111,6 +116,20 @@ class _Query:
                 # is the only kind of `.gte()` this backend issues.
                 row_val = row.get(col)
                 if row_val is None or row_val < val:
+                    return False
+            if kind == "ilike":
+                # Only the shape this backend actually issues: a SQL LIKE
+                # pattern using '%' wildcards, matched case-insensitively
+                # (Postgres ILIKE semantics) -- e.g. "prefix%" / "%substr%".
+                # re.escape leaves '%'/'_' alone (they aren't regex-special),
+                # so split on them first and escape only the literal parts.
+                row_val = row.get(col)
+                if row_val is None:
+                    return False
+                pattern = "".join(
+                    ".*" if ch == "%" else "." if ch == "_" else re.escape(ch) for ch in val
+                )
+                if not re.match(f"^{pattern}$", row_val, re.IGNORECASE | re.DOTALL):
                     return False
         return True
 
@@ -232,6 +251,40 @@ class _Storage:
         return _StorageBucket(self._store, bucket)
 
 
+class _FakeAuthUser:
+    def __init__(self, id: str, email: str):
+        self.id = id
+        self.email = email
+
+
+class _FakeCreateUserResponse:
+    def __init__(self, user: _FakeAuthUser):
+        self.user = user
+
+
+class _FakeAuthAdmin:
+    """Minimal fake of `supabase.auth.admin`, covering only the two calls
+    scripts/seed_demo_surveillance_data.py's synthetic-identity scenario
+    uses: create_user (returns a real, unique fake user id) and list_users
+    (used as its idempotent-retry fallback if create_user ever raises)."""
+
+    def __init__(self):
+        self._users: list[_FakeAuthUser] = []
+
+    def create_user(self, payload: dict) -> _FakeCreateUserResponse:
+        user = _FakeAuthUser(id=str(uuid.uuid4()), email=payload["email"])
+        self._users.append(user)
+        return _FakeCreateUserResponse(user)
+
+    def list_users(self) -> list[_FakeAuthUser]:
+        return list(self._users)
+
+
+class _FakeAuth:
+    def __init__(self):
+        self.admin = _FakeAuthAdmin()
+
+
 class FakeSupabase:
     """Drop-in replacement for `get_supabase_admin()`'s return value."""
 
@@ -239,6 +292,7 @@ class FakeSupabase:
         self.tables: dict[str, list[dict]] = {}
         self.storage_objects: dict[tuple, bytes] = {}
         self.storage = _Storage(self)
+        self.auth = _FakeAuth()
 
     def table(self, name):
         return _Query(self, name)

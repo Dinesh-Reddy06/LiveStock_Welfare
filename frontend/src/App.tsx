@@ -20,6 +20,7 @@ import OfficialAlertsPage from './pages/OfficialAlertsPage'
 import OfficialDashboardPage from './pages/OfficialDashboardPage'
 import OfficialEscalationDetailPage from './pages/OfficialEscalationDetailPage'
 import OfficialEscalationsPage from './pages/OfficialEscalationsPage'
+import OfficialGeospatialRiskPage from './pages/OfficialGeospatialRiskPage'
 import OfficialTrendsPage from './pages/OfficialTrendsPage'
 import ParaVetCaseDetailPage from './pages/ParaVetCaseDetailPage'
 import ParaVetDashboardPage from './pages/ParaVetDashboardPage'
@@ -100,6 +101,7 @@ export default function App() {
               <Route path="/official/escalations" element={<OfficialEscalationsPage />} />
               <Route path="/official/escalations/:escalationId" element={<OfficialEscalationDetailPage />} />
               <Route path="/official/trends" element={<OfficialTrendsPage />} />
+              <Route path="/official/geospatial-risk" element={<OfficialGeospatialRiskPage />} />
             </Route>
 
             <Route path="/no-access" element={<NoAccessPage />} />

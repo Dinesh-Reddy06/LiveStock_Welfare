@@ -11,6 +11,7 @@ from app.models.surveillance import (
     AlertListItem,
     AlertStatusUpdate,
     DashboardSummary,
+    GeospatialRiskData,
     TrendsData,
 )
 from app.models.weather import WeatherContext
@@ -112,6 +113,16 @@ async def update_alert_status(
 @router.get("/trends", response_model=TrendsData)
 async def get_trends(current: AuthenticatedUser = Depends(require_role(*_OFFICIAL_ROLE))) -> TrendsData:
     return official_service.get_trends(current.user_id)
+
+
+@router.get("/geospatial-risk", response_model=GeospatialRiskData)
+async def get_geospatial_risk(
+    current: AuthenticatedUser = Depends(require_role(*_OFFICIAL_ROLE)),
+) -> GeospatialRiskData:
+    """req #17: village/block/district risk ranking from real report/alert
+    activity — see official_service.get_geospatial_risk's docstring for why
+    this is a ranked hierarchy rather than a map."""
+    return official_service.get_geospatial_risk(current.user_id)
 
 
 @escalations_router.get("", response_model=List[CaseEscalationListItem])

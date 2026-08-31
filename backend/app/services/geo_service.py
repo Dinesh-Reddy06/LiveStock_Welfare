@@ -22,6 +22,7 @@ comment for why no backfill was needed).
 from typing import List, Optional, Set
 
 from app.core.supabase_client import get_supabase_admin
+from app.models.reference import AddressInput, LocationOut
 
 
 class GeoError(Exception):
@@ -29,6 +30,96 @@ class GeoError(Exception):
         self.status_code = status_code
         self.detail = detail
         super().__init__(detail)
+
+
+# ---------------------------------------------------------------------------
+# FINAL BUG-FIX + REQUIREMENTS CORRECTION PASS (2026): the write side of the
+# per-record own-address model (see app/models/reference.py's AddressInput
+# docstring).
+#
+# `get_or_create_location` is deliberately a find-by-exact-text-match-or-
+# insert, NOT "always insert a fresh row": several real, independent things
+# in this backend need two records to land on the very same `locations` row
+# when they genuinely describe the same real place --
+#   - the Community Surveillance & Early Warning engine (surveillance_
+#     engine.py) detects a "cluster" by counting multiple health_reports
+#     that share one exact location_id; if every report always got its own
+#     brand-new row, no two reports could ever be detected as being at the
+#     same place, and clustering would silently stop working.
+#   - the geospatial risk rollup (req #17) aggregates by village/block/
+#     district for the same reason.
+# Reusing a row by exact address-text match is safe from a privacy
+# standpoint (see AddressInput's docstring) because it is pure server-side
+# plumbing -- the client never sees or picks from the set of existing rows,
+# only ever supplies their own address text and gets back whichever
+# location_id that resolves to.
+#
+# Equally important: THIS FUNCTION IS THE ONLY WRITE PATH. There is no
+# separate "update in place" -- when a caller changes their own profile/
+# animal/herd address, the caller is simply re-pointed at whichever row
+# (existing or newly created) matches the NEW text; the row they used to
+# point at is never mutated. That is what makes "changing your profile
+# address never changes your animals/reports/another farmer's records"
+# (Requirements Lock V2 section 3) true by construction: two records can
+# share a row by coincidence of address text, but nothing ever rewrites a
+# row's content out from under whoever else might be pointing at it.
+# ---------------------------------------------------------------------------
+
+
+def get_or_create_location(address: AddressInput) -> str:
+    supabase = get_supabase_admin()
+    query = (
+        supabase.table("locations")
+        .select("id")
+        .eq("village", address.village)
+        .eq("district", address.district)
+        .eq("state", address.state)
+    )
+    query = query.eq("block", address.block) if address.block else query.is_("block", "null")
+    existing = query.execute()
+    rows = existing.data or []
+    if rows:
+        return rows[0]["id"]
+
+    row = {
+        "village": address.village,
+        "block": address.block,
+        "district": address.district,
+        "state": address.state,
+    }
+    result = supabase.table("locations").insert(row).execute()
+    if not result.data:
+        raise GeoError(500, "Failed to save address.")
+    return result.data[0]["id"]
+
+
+def get_location(location_id: Optional[str]) -> Optional[LocationOut]:
+    if not location_id:
+        return None
+    supabase = get_supabase_admin()
+    row = supabase.table("locations").select("*").eq("id", location_id).maybe_single().execute()
+    return LocationOut(**row.data) if row and row.data else None
+
+
+def ensure_own_district_coverage(role: str, profile_id: str, district: Optional[str]) -> None:
+    """FINAL BUG-FIX pass, req #8/#16: a Vet/Para-Vet's service area and an
+    Official's jurisdiction must be based on THEIR OWN configured district,
+    never a checkbox list preloaded from every district in the system. This
+    additively makes sure the profile's own current district is always one
+    of the districts they cover -- called whenever a Vet/Para-Vet/Official
+    saves their profile address (see profile_service.py). Additive only: it
+    never removes a district the account already covers, so a professional
+    who legitimately covers more than one district never loses that."""
+    if not district:
+        return
+    if role in ("VETERINARIAN", "PARA_VET"):
+        existing = set(get_vet_districts(profile_id))
+        if district not in existing:
+            set_vet_districts(profile_id, sorted(existing | {district}))
+    elif role == "OFFICIAL":
+        existing = set(get_official_districts(profile_id))
+        if district not in existing:
+            set_official_districts(profile_id, sorted(existing | {district}))
 
 
 def list_districts() -> List[str]:

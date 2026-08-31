@@ -1,20 +1,14 @@
 import { type FormEvent, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { apiClient, ApiError } from '../api/apiClient'
+import { ApiError } from '../api/apiClient'
 import Alert from '../components/Alert'
+import AddressFields, { addressFromLocation, isAddressComplete } from '../components/AddressFields'
 import Card from '../components/Card'
 import DistrictAssignmentCard from '../components/DistrictAssignmentCard'
 import Icon from '../components/Icon'
 import { useAuth } from '../context/AuthContext'
-import type { LocationOption } from '../types'
-
-// A farmer's saved location here is a CONVENIENCE default for the report
-// form (Phase 7, "Option A: use saved location") — it is never assumed to be
-// where every future incident happens. Changing the location of one health
-// report never writes back to this profile value; see ReportHealthIssue.tsx's
-// saved-vs-different-location toggle.
-const _LOCATION_EDITABLE_ROLES = new Set(['FARMER'])
+import type { Address } from '../types'
 
 export default function MyProfilePage() {
   const { t } = useTranslation()
@@ -23,12 +17,12 @@ export default function MyProfilePage() {
   const [fullName, setFullName] = useState(profile?.full_name ?? '')
   const [preferredLanguage, setPreferredLanguage] = useState(profile?.preferred_language ?? 'en')
   const [phoneNumber, setPhoneNumber] = useState(profile?.phone_number ?? '')
-  const [locationId, setLocationId] = useState(profile?.location_id ?? '')
-
-  const [locations, setLocations] = useState<LocationOption[]>([])
-  const [locationsError, setLocationsError] = useState<string | null>(null)
-  const [locationsReloadKey, setLocationsReloadKey] = useState(0)
-  const locationEditable = profile ? _LOCATION_EDITABLE_ROLES.has(profile.role) : false
+  // req #2: every role's own address is editable here, prefilled from what
+  // was saved at signup — free-text, never a dropdown of other users'
+  // addresses. Changing it only ever repoints this profile at a
+  // different/new location row (see backend geo_service.get_or_create_location);
+  // it never mutates or affects any existing report/animal/herd location.
+  const [address, setAddress] = useState<Address>(addressFromLocation(profile?.address))
 
   const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
@@ -42,30 +36,8 @@ export default function MyProfilePage() {
     setFullName(profile.full_name)
     setPreferredLanguage(profile.preferred_language)
     setPhoneNumber(profile.phone_number ?? '')
-    setLocationId(profile.location_id ?? '')
+    setAddress(addressFromLocation(profile.address))
   }, [profile])
-
-  useEffect(() => {
-    if (!locationEditable) return
-    let cancelled = false
-    setLocationsError(null)
-    apiClient
-      .get<LocationOption[]>('/reference/locations')
-      .then((list) => {
-        if (!cancelled) setLocations(list)
-      })
-      .catch(() => {
-        // Loading the location list is non-fatal to the rest of the profile
-        // form (name/language/phone can still be saved), but it must never
-        // fail silently — an empty dropdown with no explanation is
-        // indistinguishable from "there are no locations yet", which is
-        // wrong and undebuggable. Surface it and let the farmer retry.
-        if (!cancelled) setLocationsError(t('profile.locationsLoadError'))
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [locationEditable, locationsReloadKey, t])
 
   if (!profile) return <p className="loading-text">{t('common.loading')}</p>
 
@@ -74,13 +46,22 @@ export default function MyProfilePage() {
     setFormError(null)
     setSavedMessage(null)
 
+    if (!phoneNumber.trim()) {
+      setFormError(t('auth.signup.phoneRequired'))
+      return
+    }
+    if (!isAddressComplete(address)) {
+      setFormError(t('auth.signup.addressRequired'))
+      return
+    }
+
     setSubmitting(true)
     try {
       await updateProfile({
         full_name: fullName.trim(),
         preferred_language: preferredLanguage,
-        location_id: locationEditable ? locationId || null : profile ? profile.location_id : null,
-        phone_number: phoneNumber.trim() || null,
+        phone_number: phoneNumber.trim(),
+        address,
       })
       setSavedMessage(t('profile.saveSuccess'))
     } catch (err) {
@@ -126,35 +107,11 @@ export default function MyProfilePage() {
           </label>
           <p className="section-hint">{t('profile.phonePrivacyHint')}</p>
 
-          {locationEditable && (
-            <>
-              <label>
-                {t('profile.savedLocation')}
-                <select value={locationId} onChange={(e) => setLocationId(e.target.value)}>
-                  <option value="">{t('common.notSet')}</option>
-                  {locations.map((loc) => (
-                    <option key={loc.id} value={loc.id}>
-                      {loc.village}, {loc.district}, {loc.state}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              {locationsError ? (
-                <p className="section-hint">
-                  {locationsError}{' '}
-                  <button
-                    type="button"
-                    className="link-button"
-                    onClick={() => setLocationsReloadKey((key) => key + 1)}
-                  >
-                    {t('common.tryAgain')}
-                  </button>
-                </p>
-              ) : (
-                <p className="section-hint">{t('profile.locationHint')}</p>
-              )}
-            </>
-          )}
+          <h2 className="section-heading" style={{ fontSize: '0.95rem' }}>
+            {t('profile.addressHeading')}
+          </h2>
+          <p className="section-hint">{t('profile.addressHint')}</p>
+          <AddressFields value={address} onChange={setAddress} />
 
           {formError && <Alert variant="error">{formError}</Alert>}
           {savedMessage && <Alert variant="success">{savedMessage}</Alert>}

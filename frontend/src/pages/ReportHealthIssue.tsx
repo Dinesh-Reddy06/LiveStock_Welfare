@@ -4,13 +4,14 @@ import { useTranslation } from 'react-i18next'
 
 import { apiClient, ApiError } from '../api/apiClient'
 import Alert from '../components/Alert'
+import AddressFields, { addressFromLocation, emptyAddress, isAddressComplete } from '../components/AddressFields'
 import Card from '../components/Card'
 import Icon from '../components/Icon'
 import MediaGallery from '../components/MediaGallery'
 import MediaUploader from '../components/MediaUploader'
 import SymptomSelector from '../components/SymptomSelector'
 import { useAuth } from '../context/AuthContext'
-import type { Animal, HealthReportResponse, Herd, LocationOption, MediaItem, Symptom } from '../types'
+import type { Address, Animal, HealthReportResponse, Herd, MediaItem, Symptom } from '../types'
 import { enqueueReport } from '../utils/offlineQueue'
 import { useOnlineStatus } from '../utils/useOnlineStatus'
 
@@ -21,12 +22,15 @@ const CONDITION_TRENDS = ['UNKNOWN', 'STABLE', 'WORSENING', 'IMPROVING'] as cons
 // reference a specific animal OR a herd, or neither — never both.
 type LinkMode = 'NONE' | 'ANIMAL' | 'HERD'
 
-// Phase 7, "smarter incident location": the farmer's saved profile location
-// is a convenience default, not an assumption that every incident happens
-// there (they may be temporarily elsewhere with the herd/animal). Choosing
-// 'DIFFERENT' only ever affects THIS report's own location_id — it never
-// writes back to the profile (see MyProfilePage.tsx / AuthContext.updateProfile,
-// neither of which this component calls).
+// Requirements Lock V2 section 3/6: the farmer's saved profile address is a
+// convenience default, not an assumption that every incident happens there
+// (they may be temporarily elsewhere with the herd/animal). "Use my saved
+// address" simply copies today's profile address value into this report's
+// own free-text address fields; choosing 'DIFFERENT' (or editing further)
+// only ever affects THIS report's own address — it never writes back to the
+// profile (see MyProfilePage.tsx / AuthContext.updateProfile, neither of
+// which this component calls), and a later change to the profile address
+// never touches this or any other already-submitted report.
 type LocationMode = 'SAVED' | 'DIFFERENT'
 
 // A photo/video the farmer has picked but that isn't uploaded yet — there is
@@ -50,7 +54,6 @@ export default function ReportHealthIssue() {
   const isOnline = useOnlineStatus()
 
   const [symptoms, setSymptoms] = useState<Symptom[]>([])
-  const [locations, setLocations] = useState<LocationOption[]>([])
   const [animals, setAnimals] = useState<Animal[]>([])
   const [herds, setHerds] = useState<Herd[]>([])
   const [loadingReference, setLoadingReference] = useState(true)
@@ -59,7 +62,10 @@ export default function ReportHealthIssue() {
   const [animalType, setAnimalType] = useState<string>(ANIMAL_TYPES[0])
   const [affectedCount, setAffectedCount] = useState(1)
   const [deathCount, setDeathCount] = useState(0)
-  const [locationId, setLocationId] = useState('')
+  // req #3/#6: this report's own incident address — free-text, independent
+  // of the farmer's profile address (never a dropdown of other users'
+  // saved addresses).
+  const [address, setAddress] = useState<Address>(emptyAddress())
   const [locationMode, setLocationMode] = useState<LocationMode>('DIFFERENT')
   const [selectedSymptomIds, setSelectedSymptomIds] = useState<string[]>([])
   const [conditionTrend, setConditionTrend] = useState<string>('UNKNOWN')
@@ -113,26 +119,21 @@ export default function ReportHealthIssue() {
     let cancelled = false
     async function load() {
       try {
-        const [symptomList, locationList, animalList, herdList] = await Promise.all([
+        const [symptomList, animalList, herdList] = await Promise.all([
           apiClient.get<Symptom[]>('/reference/symptoms'),
-          apiClient.get<LocationOption[]>('/reference/locations'),
           apiClient.get<Animal[]>('/animals'),
           apiClient.get<Herd[]>('/herds'),
         ])
         if (cancelled) return
         setSymptoms(symptomList)
-        setLocations(locationList)
         setAnimals(animalList)
         setHerds(herdList)
-        // Default to the farmer's saved location (Option A) when they have
-        // one on file and it's still a real, known location; otherwise fall
-        // back to today's plain "pick from the list" behaviour.
-        const savedLocationId = profile?.location_id
-        if (savedLocationId && locationList.some((loc) => loc.id === savedLocationId)) {
-          setLocationId(savedLocationId)
+        // Default to the farmer's saved address (Option A) when they have
+        // one on file; otherwise start from a blank, freely-editable address.
+        if (profile?.address) {
+          setAddress(addressFromLocation(profile.address))
           setLocationMode('SAVED')
-        } else if (locationList.length > 0) {
-          setLocationId(locationList[0].id)
+        } else {
           setLocationMode('DIFFERENT')
         }
       } catch {
@@ -147,17 +148,17 @@ export default function ReportHealthIssue() {
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [profile])
 
   function selectAnimal(animalId: string) {
     setSelectedAnimalId(animalId)
-    // Convenience default only — the farmer can still change type/location
+    // Convenience default only — the farmer can still change type/address
     // below if this report doesn't exactly match the animal's own record.
     const animal = animals.find((a) => a.id === animalId)
     if (animal) {
       setAnimalType(animal.animal_type)
-      setLocationId(animal.location_id)
-      setLocationMode('DIFFERENT') // show the exact location this picked, not just "saved"
+      setAddress(addressFromLocation(animal.address))
+      setLocationMode('DIFFERENT') // show the exact address this picked, not just "saved"
     }
   }
 
@@ -166,7 +167,7 @@ export default function ReportHealthIssue() {
     const herd = herds.find((h) => h.id === herdId)
     if (herd) {
       setAnimalType(herd.animal_type)
-      setLocationId(herd.location_id)
+      setAddress(addressFromLocation(herd.address))
       setLocationMode('DIFFERENT')
     }
   }
@@ -179,7 +180,7 @@ export default function ReportHealthIssue() {
       setFormError(t('report.errors.selectSymptom'))
       return
     }
-    if (!locationId) {
+    if (!isAddressComplete(address)) {
       setFormError(t('report.errors.selectLocation'))
       return
     }
@@ -200,7 +201,7 @@ export default function ReportHealthIssue() {
       animal_type: animalType,
       affected_count: affectedCount,
       death_count: deathCount,
-      location_id: locationId,
+      address,
       symptom_ids: selectedSymptomIds,
       condition_trend: conditionTrend,
       description: description || null,
@@ -214,11 +215,7 @@ export default function ReportHealthIssue() {
     // client), and photos/videos aren't queued (see offlineQueue.ts), so
     // this skips straight to the honest "saved, not yet submitted" outcome.
     if (!isOnline) {
-      const locationLabel = locations.find((loc) => loc.id === locationId)
-      const queued = enqueueReport(
-        reportPayload,
-        locationLabel ? `${locationLabel.village}, ${locationLabel.district}` : 'Unknown location',
-      )
+      const queued = enqueueReport(reportPayload, `${address.village}, ${address.district}`)
       stagedMedia.forEach((item) => URL.revokeObjectURL(item.previewUrl))
       navigate('/report/result', { state: { queued: true, localId: queued.localId } })
       return
@@ -257,11 +254,7 @@ export default function ReportHealthIssue() {
       // all — connectivity dropped between the online check above and
       // this submit, so fall back to the same queue path.
       if (!(err instanceof ApiError)) {
-        const locationLabel = locations.find((loc) => loc.id === locationId)
-        const queued = enqueueReport(
-          reportPayload,
-          locationLabel ? `${locationLabel.village}, ${locationLabel.district}` : 'Unknown location',
-        )
+        const queued = enqueueReport(reportPayload, `${address.village}, ${address.district}`)
         stagedMedia.forEach((item) => URL.revokeObjectURL(item.previewUrl))
         navigate('/report/result', { state: { queued: true, localId: queued.localId } })
         return
@@ -275,15 +268,9 @@ export default function ReportHealthIssue() {
   if (loadingReference) return <p className="loading-text">Loading form…</p>
   if (referenceError) return <Alert variant="error">{referenceError}</Alert>
 
-  // Trust profile.location_id itself for whether "use my saved location" is
-  // offered at all — the match against the fetched `locations` list below
-  // is only used to show a friendly label, never to hide the option.
-  const hasSavedLocation = Boolean(profile?.location_id)
-  const savedLocationOption = profile?.location_id
-    ? locations.find((loc) => loc.id === profile.location_id)
-    : undefined
-  const savedLocationLabel = savedLocationOption
-    ? `${savedLocationOption.village}, ${savedLocationOption.district}, ${savedLocationOption.state}`
+  const hasSavedLocation = Boolean(profile?.address)
+  const savedLocationLabel = profile?.address
+    ? `${profile.address.village}, ${profile.address.district}, ${profile.address.state}`
     : undefined
 
   return (
@@ -382,69 +369,66 @@ export default function ReportHealthIssue() {
               </select>
             </label>
 
-            <div className="location-field">
-              <span className="form-label-text">{t('report.affectedSection.location')}</span>
+          </div>
 
-              {/* Always shown, regardless of how many locations exist or
-                  whether a saved location is set — the choice itself must
-                  never silently disappear. "Use my saved location" is
-                  simply disabled (with an explanation) until the farmer has
-                  one on file; see MyProfilePage.tsx. */}
-              <div className="radio-group">
-                <label
-                  className={`radio-chip${locationMode === 'SAVED' ? ' radio-chip-selected' : ''}${
-                    !hasSavedLocation ? ' radio-chip-disabled' : ''
-                  }`}
-                >
-                  <input
-                    type="radio"
-                    name="locationMode"
-                    checked={locationMode === 'SAVED'}
-                    disabled={!hasSavedLocation}
-                    onChange={() => {
-                      if (!profile?.location_id) return
-                      setLocationMode('SAVED')
-                      setLocationId(profile.location_id)
-                    }}
-                  />
-                  {t('report.affectedSection.useSavedLocation')}
-                </label>
-                <label className={`radio-chip${locationMode === 'DIFFERENT' ? ' radio-chip-selected' : ''}`}>
-                  <input
-                    type="radio"
-                    name="locationMode"
-                    checked={locationMode === 'DIFFERENT'}
-                    onChange={() => setLocationMode('DIFFERENT')}
-                  />
-                  {t('report.affectedSection.differentLocation')}
-                </label>
-              </div>
+          <div className="location-field">
+            <span className="form-label-text">{t('report.affectedSection.location')}</span>
 
-              {!hasSavedLocation && (
-                <p className="section-hint">
-                  {t('report.affectedSection.noSavedLocation')}{' '}
-                  <Link to="/profile">{t('report.affectedSection.setOneOnProfile')}</Link>{' '}
-                  {t('report.affectedSection.toUseNextTime')}
-                </p>
-              )}
-
-              {(!hasSavedLocation || locationMode === 'DIFFERENT') && (
-                <select value={locationId} onChange={(e) => setLocationId(e.target.value)}>
-                  {locations.map((loc) => (
-                    <option key={loc.id} value={loc.id}>
-                      {loc.village}, {loc.district}, {loc.state}
-                    </option>
-                  ))}
-                </select>
-              )}
-
-              {hasSavedLocation && locationMode === 'SAVED' && (
-                <p className="section-hint">
-                  {savedLocationLabel ? t('report.affectedSection.usingLocation', { location: savedLocationLabel }) : ''}
-                  {t('report.affectedSection.locationNoteEnd')}
-                </p>
-              )}
+            {/* Always shown, regardless of whether a saved address is set —
+                the choice itself must never silently disappear. "Use my
+                saved address" is simply disabled (with an explanation)
+                until the farmer has one on file; see MyProfilePage.tsx.
+                Neither option is ever a dropdown of other users' addresses
+                (Requirements Lock V2 section 19) — "different" is always a
+                free-text address the farmer types in themselves. */}
+            <div className="radio-group">
+              <label
+                className={`radio-chip${locationMode === 'SAVED' ? ' radio-chip-selected' : ''}${
+                  !hasSavedLocation ? ' radio-chip-disabled' : ''
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="locationMode"
+                  checked={locationMode === 'SAVED'}
+                  disabled={!hasSavedLocation}
+                  onChange={() => {
+                    if (!profile?.address) return
+                    setLocationMode('SAVED')
+                    setAddress(addressFromLocation(profile.address))
+                  }}
+                />
+                {t('report.affectedSection.useSavedLocation')}
+              </label>
+              <label className={`radio-chip${locationMode === 'DIFFERENT' ? ' radio-chip-selected' : ''}`}>
+                <input
+                  type="radio"
+                  name="locationMode"
+                  checked={locationMode === 'DIFFERENT'}
+                  onChange={() => setLocationMode('DIFFERENT')}
+                />
+                {t('report.affectedSection.differentLocation')}
+              </label>
             </div>
+
+            {!hasSavedLocation && (
+              <p className="section-hint">
+                {t('report.affectedSection.noSavedLocation')}{' '}
+                <Link to="/profile">{t('report.affectedSection.setOneOnProfile')}</Link>{' '}
+                {t('report.affectedSection.toUseNextTime')}
+              </p>
+            )}
+
+            {(!hasSavedLocation || locationMode === 'DIFFERENT') && (
+              <AddressFields value={address} onChange={setAddress} />
+            )}
+
+            {hasSavedLocation && locationMode === 'SAVED' && (
+              <p className="section-hint">
+                {savedLocationLabel ? t('report.affectedSection.usingLocation', { location: savedLocationLabel }) : ''}
+                {t('report.affectedSection.locationNoteEnd')}
+              </p>
+            )}
           </div>
 
           <div className="form-row">

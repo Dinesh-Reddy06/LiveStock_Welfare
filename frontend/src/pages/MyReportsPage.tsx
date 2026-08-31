@@ -18,6 +18,10 @@ function formatDate(iso: string): string {
   return new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
 }
 
+// req #4: My Reports (active) vs Resolved Reports must be separate listings,
+// driven by the real backend `status` field — never a client-side guess.
+type ReportTab = 'ACTIVE' | 'RESOLVED'
+
 export default function MyReportsPage() {
   const { t } = useTranslation()
   const isOnline = useOnlineStatus()
@@ -26,6 +30,7 @@ export default function MyReportsPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [syncing, setSyncing] = useState(false)
+  const [tab, setTab] = useState<ReportTab>('ACTIVE')
 
   const load = useCallback(async () => {
     try {
@@ -60,6 +65,10 @@ export default function MyReportsPage() {
     setQueued(listQueuedReports())
   }
 
+  const activeReports = reports.filter((r) => r.status !== 'RESOLVED')
+  const resolvedReports = reports.filter((r) => r.status === 'RESOLVED')
+  const visibleReports = tab === 'ACTIVE' ? activeReports : resolvedReports
+
   return (
     <div className="page">
       <PageHeader
@@ -70,12 +79,35 @@ export default function MyReportsPage() {
         actionIcon="plus"
       />
 
+      <div className="radio-group" role="tablist" aria-label={t('myReports.heading')}>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'ACTIVE'}
+          className={`radio-chip${tab === 'ACTIVE' ? ' radio-chip-selected' : ''}`}
+          onClick={() => setTab('ACTIVE')}
+        >
+          {t('myReports.activeTab', { count: activeReports.length + queued.length })}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'RESOLVED'}
+          className={`radio-chip${tab === 'RESOLVED' ? ' radio-chip-selected' : ''}`}
+          onClick={() => setTab('RESOLVED')}
+        >
+          {t('myReports.resolvedTab', { count: resolvedReports.length })}
+        </button>
+      </div>
+
       {/* PWA offline queue: reports saved on this device but not yet
           actually submitted — the "local vs. submitted" distinction the
           brief calls for. Never shown mixed in with real reports below as
           if they were the same thing; no triage result is shown for these
-          because none has been computed yet (see offlineQueue.ts). */}
-      {queued.length > 0 && (
+          because none has been computed yet (see offlineQueue.ts). Always
+          inherently "active" (nothing unsubmitted can be resolved yet), so
+          only shown on that tab. */}
+      {tab === 'ACTIVE' && queued.length > 0 && (
         <div>
           <h2 className="section-heading">
             <Icon name="clock" size={17} />
@@ -121,19 +153,19 @@ export default function MyReportsPage() {
       {loading && <p className="loading-text">{t('common.loading')}</p>}
       {error && <Alert variant="error">{error}</Alert>}
 
-      {!loading && !error && reports.length === 0 && queued.length === 0 && (
+      {!loading && !error && visibleReports.length === 0 && (tab === 'RESOLVED' || queued.length === 0) && (
         <EmptyState
           icon="report"
-          title={t('myReports.emptyTitle')}
-          description={t('myReports.emptyDescription')}
-          actionTo="/report"
-          actionLabel={t('myReports.emptyAction')}
+          title={tab === 'ACTIVE' ? t('myReports.emptyTitle') : t('myReports.emptyResolvedTitle')}
+          description={tab === 'ACTIVE' ? t('myReports.emptyDescription') : t('myReports.emptyResolvedDescription')}
+          actionTo={tab === 'ACTIVE' ? '/report' : undefined}
+          actionLabel={tab === 'ACTIVE' ? t('myReports.emptyAction') : undefined}
         />
       )}
 
-      {reports.length > 0 && (
+      {visibleReports.length > 0 && (
         <div className="case-list">
-          {reports.map((report) => (
+          {visibleReports.map((report) => (
             <Link key={report.id} to={`/reports/${report.id}`} className="case-list-item">
               <div className="case-list-item-main">
                 <div className="case-list-item-top">

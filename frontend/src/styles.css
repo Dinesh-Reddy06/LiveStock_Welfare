@@ -625,6 +625,34 @@ button:disabled {
   color: var(--color-text);
 }
 
+/* A Yes/No checkbox inside a .form — e.g. the para-vet field-visit
+   "Vaccination given?"/"First aid given?" toggles (req #12). Overrides
+   .form label's column layout with a row so the checkbox sits inline
+   before its own text instead of stacking above it. */
+.checkbox-field {
+  flex-direction: row !important;
+  align-items: center;
+  gap: 0.5rem !important;
+}
+
+.checkbox-field input[type='checkbox'] {
+  width: 1.1rem;
+  height: 1.1rem;
+  accent-color: var(--color-primary-700);
+}
+
+/* Groups a checkbox toggle with the detail fields it reveals (e.g.
+   vaccine name/date once "Vaccination given?" is checked) into one
+   visually distinct block within a longer form. */
+.form-section-divider {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 0.85rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
 @media (max-width: 560px) {
   .form-row {
     grid-template-columns: 1fr;
@@ -2127,6 +2155,31 @@ button:disabled {
   font-size: 0.76rem;
   font-weight: 700;
   flex-shrink: 0;
+}
+
+/* req #17: the geospatial risk drill-down's nested district -> block
+   <details> disclosure — plain, no map, matching the location-rank table's
+   "clean grouping" approach above. */
+.geospatial-district-detail {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  padding: 0.75rem 0.9rem;
+  margin-bottom: 0.6rem;
+}
+
+.geospatial-district-detail summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.geospatial-block-detail {
+  margin: 0.6rem 0 0.2rem 1rem;
+}
+
+.geospatial-block-detail summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 0.9rem;
 }
 
 /* =========================================================================

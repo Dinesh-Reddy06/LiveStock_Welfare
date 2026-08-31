@@ -3,8 +3,11 @@ import { useTranslation } from 'react-i18next'
 
 import { apiClient, ApiError } from '../api/apiClient'
 import type {
+  Address,
   DiagnosticReferral,
   Facility,
+  FacilityInput,
+  FacilityType,
   HealthReportDetail,
 } from '../types'
 import {
@@ -16,9 +19,12 @@ import {
   referralStatusLabel,
 } from '../utils/recordStatus'
 import Alert from './Alert'
+import AddressFields, { emptyAddress, isAddressComplete } from './AddressFields'
 import { Badge } from './Badge'
 import Card from './Card'
 import Icon from './Icon'
+
+const FACILITY_TYPES: FacilityType[] = ['LABORATORY', 'DISPENSARY', 'HOSPITAL', 'CLINIC']
 
 interface DiagnosticsEscalationCardProps {
   report: HealthReportDetail
@@ -45,6 +51,7 @@ export default function DiagnosticsEscalationCard({ report, canManage, onUpdate 
   const [facilities, setFacilities] = useState<Facility[]>([])
   const [facilitiesError, setFacilitiesError] = useState<string | null>(null)
 
+  const [facilitiesLoading, setFacilitiesLoading] = useState(false)
   const [facilityId, setFacilityId] = useState('')
   const [sampleType, setSampleType] = useState('')
   const [referralNotes, setReferralNotes] = useState('')
@@ -59,34 +66,69 @@ export default function DiagnosticsEscalationCard({ report, canManage, onUpdate 
 
   const [actionError, setActionError] = useState<string | null>(null)
 
+  // req #10: a lightweight self-service registration form for a diagnostic
+  // center/lab that isn't on file yet in this district — never a
+  // system-wide facility list conjured to paper over an empty result.
+  const [showRegisterForm, setShowRegisterForm] = useState(false)
+  const [regName, setRegName] = useState('')
+  const [regFacilityType, setRegFacilityType] = useState<FacilityType>('LABORATORY')
+  const [regAddress, setRegAddress] = useState<Address>(emptyAddress())
+  const [regPhone, setRegPhone] = useState('')
+  const [registering, setRegistering] = useState(false)
+  const [registerError, setRegisterError] = useState<string | null>(null)
+
+  async function loadFacilities() {
+    setFacilitiesError(null)
+    setFacilitiesLoading(true)
+    try {
+      // req #10: STRICTLY scoped to the case's own district — a diagnostic
+      // center in a different district is never shown here, and an empty
+      // result is shown as exactly that (never widened to "every facility
+      // in the system", which would misrepresent coverage that doesn't
+      // exist and could route a sample somewhere impractically far away).
+      const district = report.location.district
+      const scoped = await apiClient.get<Facility[]>(`/facilities?district=${encodeURIComponent(district)}`)
+      setFacilities(scoped)
+    } catch {
+      setFacilitiesError(t('diagnostics.facilitiesLoadError'))
+    } finally {
+      setFacilitiesLoading(false)
+    }
+  }
+
   useEffect(() => {
     if (!canManage) return
-    let cancelled = false
-    // Narrowed to the case's own district first — a vet is far more likely
-    // to want a nearby facility — then fall back to every facility if that
-    // comes back empty (no facility yet on file for that exact district).
-    // Never hardcode a facility list on the frontend; only ever widen the
-    // same DB query (see facility_service.py).
-    async function load() {
-      try {
-        const district = report.location.district
-        const scoped = await apiClient.get<Facility[]>(`/facilities?district=${encodeURIComponent(district)}`)
-        if (cancelled) return
-        if (scoped.length > 0) {
-          setFacilities(scoped)
-        } else {
-          const all = await apiClient.get<Facility[]>('/facilities')
-          if (!cancelled) setFacilities(all)
-        }
-      } catch {
-        if (!cancelled) setFacilitiesError(t('diagnostics.facilitiesLoadError'))
+    void loadFacilities()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canManage, report.location.district])
+
+  async function handleRegisterFacility(e: FormEvent) {
+    e.preventDefault()
+    if (!regName.trim() || !isAddressComplete(regAddress)) return
+    setRegisterError(null)
+    setRegistering(true)
+    try {
+      const payload: FacilityInput = {
+        name: regName.trim(),
+        facility_type: regFacilityType,
+        address: regAddress,
+        phone_number: regPhone.trim() || null,
       }
+      const created = await apiClient.post<Facility>('/facilities', payload)
+      await loadFacilities()
+      setFacilityId(created.id)
+      setRegName('')
+      setRegAddress(emptyAddress())
+      setRegPhone('')
+      setShowRegisterForm(false)
+    } catch (err) {
+      setRegisterError(
+        err instanceof ApiError ? String(err.detail ?? err.message) : t('diagnostics.registerFacilityFailed'),
+      )
+    } finally {
+      setRegistering(false)
     }
-    void load()
-    return () => {
-      cancelled = true
-    }
-  }, [canManage, report.location.district, t])
+  }
 
   const hasOpenEscalation = report.escalations.some((e) => e.status === 'OPEN' || e.status === 'ACKNOWLEDGED')
 
@@ -218,41 +260,105 @@ export default function DiagnosticsEscalationCard({ report, canManage, onUpdate 
         )}
 
         {canManage && (
-          <form onSubmit={(e) => void handleRequestReferral(e)} className="form" style={{ marginTop: '0.75rem' }}>
+          <div style={{ marginTop: '0.75rem' }}>
             <h3 className="section-heading" style={{ fontSize: '0.95rem' }}>
               {t('diagnostics.requestNewHeading')}
             </h3>
             {facilitiesError && <Alert variant="error">{facilitiesError}</Alert>}
-            <label>
-              {t('diagnostics.facilityLabel')}
-              <select value={facilityId} onChange={(e) => setFacilityId(e.target.value)} required>
-                <option value="">{t('diagnostics.selectFacility')}</option>
-                {facilities.map((f) => (
-                  <option key={f.id} value={f.id}>
-                    {f.name} — {facilityTypeLabel(t, f.facility_type)} ({f.location.district})
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              {t('diagnostics.sampleTypeLabel')}
-              <input
-                value={sampleType}
-                onChange={(e) => setSampleType(e.target.value)}
-                placeholder={t('diagnostics.sampleTypePlaceholder')}
-              />
-            </label>
-            <label>
-              {t('diagnostics.notesLabel')}
-              <textarea value={referralNotes} onChange={(e) => setReferralNotes(e.target.value)} rows={2} />
-            </label>
-            <div className="form-actions">
-              <button type="submit" disabled={requestingReferral || !facilityId}>
-                <Icon name="flask" size={16} />
-                {requestingReferral ? t('diagnostics.requestingButton') : t('diagnostics.requestReferral')}
-              </button>
-            </div>
-          </form>
+
+            {/* req #10: never invent or fall back to a system-wide facility
+                list — an empty, district-scoped result is shown honestly,
+                with the option to register a real one. */}
+            {!facilitiesLoading && !facilitiesError && facilities.length === 0 && (
+              <p className="section-hint">
+                {t('diagnostics.noRegisteredCenters', { district: report.location.district })}
+              </p>
+            )}
+
+            {facilities.length > 0 && (
+              <form onSubmit={(e) => void handleRequestReferral(e)} className="form">
+                <label>
+                  {t('diagnostics.facilityLabel')}
+                  <select value={facilityId} onChange={(e) => setFacilityId(e.target.value)} required>
+                    <option value="">{t('diagnostics.selectFacility')}</option>
+                    {facilities.map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {f.name} — {facilityTypeLabel(t, f.facility_type)} ({f.location.district})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  {t('diagnostics.sampleTypeLabel')}
+                  <input
+                    value={sampleType}
+                    onChange={(e) => setSampleType(e.target.value)}
+                    placeholder={t('diagnostics.sampleTypePlaceholder')}
+                  />
+                </label>
+                <label>
+                  {t('diagnostics.notesLabel')}
+                  <textarea value={referralNotes} onChange={(e) => setReferralNotes(e.target.value)} rows={2} />
+                </label>
+                <div className="form-actions">
+                  <button type="submit" disabled={requestingReferral || !facilityId}>
+                    <Icon name="flask" size={16} />
+                    {requestingReferral ? t('diagnostics.requestingButton') : t('diagnostics.requestReferral')}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {!showRegisterForm ? (
+              <div className="form-actions" style={{ marginTop: '0.5rem' }}>
+                <button type="button" className="button-secondary" onClick={() => setShowRegisterForm(true)}>
+                  <Icon name="flask" size={15} />
+                  {t('diagnostics.registerFacility')}
+                </button>
+              </div>
+            ) : (
+              <form onSubmit={(e) => void handleRegisterFacility(e)} className="form" style={{ marginTop: '0.5rem' }}>
+                <h4 className="section-heading" style={{ fontSize: '0.88rem' }}>
+                  {t('diagnostics.registerFacilityHeading')}
+                </h4>
+                <p className="section-hint">{t('diagnostics.registerFacilityHint')}</p>
+                <label>
+                  {t('diagnostics.facilityNameLabel')}
+                  <input value={regName} onChange={(e) => setRegName(e.target.value)} required />
+                </label>
+                <label>
+                  {t('diagnostics.facilityTypeLabel')}
+                  <select value={regFacilityType} onChange={(e) => setRegFacilityType(e.target.value as FacilityType)}>
+                    {FACILITY_TYPES.map((type) => (
+                      <option key={type} value={type}>
+                        {facilityTypeLabel(t, type)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <AddressFields value={regAddress} onChange={setRegAddress} />
+                <label>
+                  {t('diagnostics.facilityPhoneLabel')}
+                  <input
+                    type="tel"
+                    value={regPhone}
+                    onChange={(e) => setRegPhone(e.target.value)}
+                    autoComplete="tel"
+                  />
+                </label>
+                {registerError && <Alert variant="error">{registerError}</Alert>}
+                <div className="form-actions">
+                  <button type="submit" disabled={registering || !regName.trim() || !isAddressComplete(regAddress)}>
+                    <Icon name="checkCircle" size={16} />
+                    {registering ? t('diagnostics.registeringButton') : t('diagnostics.registerFacilitySubmit')}
+                  </button>
+                  <button type="button" className="button-secondary" onClick={() => setShowRegisterForm(false)}>
+                    {t('common.cancel')}
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
         )}
       </Card>
 

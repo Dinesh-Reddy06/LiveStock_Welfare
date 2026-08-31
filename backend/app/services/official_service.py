@@ -35,13 +35,17 @@ from app.models.surveillance import (
     AlertDetail,
     AlertListItem,
     AnimalTypeCount,
+    BlockRisk,
     ContributingReportSummary,
     DailyCount,
     DashboardSummary,
+    DistrictRisk,
+    GeospatialRiskData,
     LocationCount,
     SeverityCount,
     SymptomCount,
     TrendsData,
+    VillageRisk,
 )
 from app.services import geo_service, surveillance_engine
 from app.services.surveillance_engine import now_utc, parse_timestamp
@@ -320,3 +324,119 @@ def get_trends(official_id: str) -> TrendsData:
         animal_type_distribution=[AnimalTypeCount(animal_type=k, count=v) for k, v in animal_type.items()],
         location_distribution=location_distribution,
     )
+
+
+# ---------------------------------------------------------------------------
+# req #17: Geospatial Risk Mapping -- village -> block -> district rollup of
+# real report/alert activity, ranked by a simple explainable risk score.
+# See GeospatialRiskData's own docstring in app/models/surveillance.py for
+# why this is a hierarchy/ranking rather than a map (no reliable
+# coordinates in this deployment).
+# ---------------------------------------------------------------------------
+
+_RISK_REPORT_WEIGHT = 1.0
+_RISK_HIGH_URGENT_WEIGHT = 2.0
+_RISK_ACTIVE_ALERT_WEIGHT = 5.0
+
+
+def get_geospatial_risk(official_id: str) -> GeospatialRiskData:
+    supabase = get_supabase_admin()
+    allowed = _jurisdiction_location_ids(official_id)
+    window_start = now_utc() - timedelta(days=TRENDS_LOOKBACK_DAYS)
+
+    reports = (
+        supabase.table("health_reports")
+        .select("id,location_id,triage_level,created_at")
+        .gte("created_at", window_start.isoformat())
+        .execute()
+        .data
+        or []
+    )
+    if allowed is not None:
+        reports = [r for r in reports if r["location_id"] in allowed]
+
+    alert_rows = supabase.table("alerts").select("location_id,status").execute().data or []
+    if allowed is not None:
+        alert_rows = [a for a in alert_rows if a["location_id"] in allowed]
+
+    per_location_reports: Dict[str, int] = defaultdict(int)
+    per_location_high_urgent: Dict[str, int] = defaultdict(int)
+    for r in reports:
+        per_location_reports[r["location_id"]] += 1
+        if r.get("triage_level") in _SEVERE_TRIAGE_LEVELS:
+            per_location_high_urgent[r["location_id"]] += 1
+
+    per_location_active_alerts: Dict[str, int] = defaultdict(int)
+    for a in alert_rows:
+        if a["status"] in _ACTIVE_ALERT_STATUSES:
+            per_location_active_alerts[a["location_id"]] += 1
+
+    location_ids = set(per_location_reports) | set(per_location_active_alerts)
+    locations = _fetch_locations_map(location_ids)
+
+    def _risk(report_count: int, high_urgent_count: int, active_alert_count: int) -> float:
+        return (
+            report_count * _RISK_REPORT_WEIGHT
+            + high_urgent_count * _RISK_HIGH_URGENT_WEIGHT
+            + active_alert_count * _RISK_ACTIVE_ALERT_WEIGHT
+        )
+
+    villages: List[VillageRisk] = []
+    for lid in location_ids:
+        loc = locations.get(lid)
+        if loc is None:
+            continue
+        report_count = per_location_reports.get(lid, 0)
+        high_urgent_count = per_location_high_urgent.get(lid, 0)
+        active_alert_count = per_location_active_alerts.get(lid, 0)
+        if report_count == 0 and active_alert_count == 0:
+            continue
+        villages.append(
+            VillageRisk(
+                village=loc.village,
+                district=loc.district,
+                block=loc.block,
+                report_count=report_count,
+                high_urgent_count=high_urgent_count,
+                active_alert_count=active_alert_count,
+                risk_score=_risk(report_count, high_urgent_count, active_alert_count),
+            )
+        )
+
+    districts_map: Dict[str, Dict[str, List[VillageRisk]]] = defaultdict(lambda: defaultdict(list))
+    for v in villages:
+        districts_map[v.district][v.block or ""].append(v)
+
+    district_risks: List[DistrictRisk] = []
+    for district, blocks_map in districts_map.items():
+        blocks: List[BlockRisk] = []
+        for block_key, block_villages in blocks_map.items():
+            block_villages.sort(key=lambda v: v.risk_score, reverse=True)
+            blocks.append(
+                BlockRisk(
+                    block=block_key or None,
+                    report_count=sum(v.report_count for v in block_villages),
+                    high_urgent_count=sum(v.high_urgent_count for v in block_villages),
+                    active_alert_count=sum(v.active_alert_count for v in block_villages),
+                    risk_score=sum(v.risk_score for v in block_villages),
+                    villages=block_villages,
+                )
+            )
+        blocks.sort(key=lambda b: b.risk_score, reverse=True)
+        district_risks.append(
+            DistrictRisk(
+                district=district,
+                rank=0,  # filled in below, once sorted
+                report_count=sum(b.report_count for b in blocks),
+                high_urgent_count=sum(b.high_urgent_count for b in blocks),
+                active_alert_count=sum(b.active_alert_count for b in blocks),
+                risk_score=sum(b.risk_score for b in blocks),
+                blocks=blocks,
+            )
+        )
+
+    district_risks.sort(key=lambda d: d.risk_score, reverse=True)
+    for i, d in enumerate(district_risks, start=1):
+        d.rank = i
+
+    return GeospatialRiskData(window_days=TRENDS_LOOKBACK_DAYS, has_coordinates=False, districts=district_risks)

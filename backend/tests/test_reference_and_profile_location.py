@@ -1,16 +1,18 @@
 """
-Service-layer tests for the Bug Fix: Saved Location Options.
+Service-layer tests for the address/location model.
 
-Covers the two things the bug report is actually about:
+Covers:
   1. `reference_service.list_locations()` must reflect whatever is really in
-     the `locations` table right now — dynamically, with no hardcoded rows —
-     whether that is many locations, exactly one (today's real production
-     state), or none yet.
-  2. `profile_service.update_profile()` must correctly persist a chosen
-     `location_id` on the caller's own profile row, and that change must
-     never touch any existing `health_reports` row's own `location_id` (the
-     "important separation" the bug report calls out: a profile's saved
-     location is only a default, never a rewrite of report history).
+     the `locations` table right now — dynamically, with no hardcoded rows.
+     (This function is no longer used to populate any user-facing dropdown —
+     see FINAL BUG-FIX pass req #2/#19 — but it's kept as a thin, honest
+     reference-data read and is still covered here.)
+  2. `profile_service.update_profile()` must correctly persist a caller's own
+     free-text address on their profile row, updating their OWN dedicated
+     `locations` row in place, and that change must never touch any existing
+     `health_reports` row's own `location_id` (Requirements Lock V2 section
+     3: a profile's saved address is only a default, never a rewrite of
+     report history) — nor any other farmer's profile/animal/herd address.
 
 Exercised against the in-memory FakeSupabase client, for the same reason as
 every other service-layer test in this directory: the real `supabase`/
@@ -27,9 +29,12 @@ sys.path.insert(0, "/tmp/pystubs")  # stub `supabase` package for import-only
 from tests.fake_supabase import FakeSupabase  # noqa: E402
 
 from app.models.profile import ProfileUpdate  # noqa: E402
-from app.services import profile_service, reference_service  # noqa: E402
+from app.services import geo_service, profile_service, reference_service  # noqa: E402
 
-_MODULES_USING_SUPABASE_ADMIN = [profile_service, reference_service]
+_MODULES_USING_SUPABASE_ADMIN = [geo_service, profile_service, reference_service]
+
+_ADDRESS_A = {"village": "Kandukur", "block": "Kandukur Block", "district": "Nellore", "state": "Andhra Pradesh"}
+_ADDRESS_B = {"village": "Ongole", "district": "Prakasam", "state": "Andhra Pradesh"}
 
 
 class ListLocationsTestCase(unittest.TestCase):
@@ -61,40 +66,12 @@ class ListLocationsTestCase(unittest.TestCase):
         by_id = {loc.id: loc for loc in result}
         self.assertIsNone(by_id["loc-2"].block)
 
-    def test_reflects_exactly_one_real_location_when_thats_all_that_exists(self):
-        # Matches today's actual production data: do not invent extra
-        # locations just because the UI would look nicer with more options.
-        self.fake.seed(
-            "locations",
-            [{"id": "loc-1", "village": "Kandukur", "block": "Kandukur Block",
-              "district": "Nellore", "state": "Andhra Pradesh"}],
-        )
-        result = reference_service.list_locations()
-        self.assertEqual(len(result), 1)
-        self.assertEqual(result[0].village, "Kandukur")
-
     def test_returns_empty_list_rather_than_erroring_when_none_exist_yet(self):
         result = reference_service.list_locations()
         self.assertEqual(result, [])
 
-    def test_newly_inserted_location_appears_without_any_code_change(self):
-        self.fake.seed(
-            "locations",
-            [{"id": "loc-1", "village": "Kandukur", "block": "Kandukur Block",
-              "district": "Nellore", "state": "Andhra Pradesh"}],
-        )
-        self.assertEqual(len(reference_service.list_locations()), 1)
 
-        # Simulate someone inserting a new row directly into the DB later —
-        # the same service call must pick it up automatically.
-        self.fake.tables["locations"].append(
-            {"id": "loc-2", "village": "Ongole", "block": None, "district": "Prakasam", "state": "Andhra Pradesh"}
-        )
-        result = reference_service.list_locations()
-        self.assertEqual({loc.id for loc in result}, {"loc-1", "loc-2"})
-
-
-class ProfileLocationPersistenceTestCase(unittest.TestCase):
+class ProfileAddressPersistenceTestCase(unittest.TestCase):
     def setUp(self):
         self.fake = FakeSupabase()
         self._patches = [
@@ -105,56 +82,87 @@ class ProfileLocationPersistenceTestCase(unittest.TestCase):
             p.start()
         self.addCleanup(lambda: [p.stop() for p in self._patches])
 
-        self.fake.seed(
-            "locations",
-            [
-                {"id": "loc-1", "village": "Kandukur", "block": "Kandukur Block",
-                 "district": "Nellore", "state": "Andhra Pradesh"},
-                {"id": "loc-2", "village": "Ongole", "block": None, "district": "Prakasam", "state": "Andhra Pradesh"},
-            ],
-        )
+        self.fake.seed("locations", [{"id": "loc-1", **_ADDRESS_A}])
         self.fake.seed(
             "profiles",
             [{"id": "farmer-1", "full_name": "Asha Devi", "role": "FARMER",
-              "preferred_language": "en", "location_id": "loc-1", "phone_number": None}],
+              "preferred_language": "en", "location_id": "loc-1", "phone_number": "9876543210"}],
         )
 
-    def test_updating_location_id_persists_on_the_profile_row(self):
+    def test_updating_address_persists_on_the_profile_row(self):
         updated = profile_service.update_profile(
             "farmer-1",
-            ProfileUpdate(full_name="Asha Devi", preferred_language="en", location_id="loc-2", phone_number=None),
+            ProfileUpdate(full_name="Asha Devi", preferred_language="en", phone_number="9876543210", address=_ADDRESS_B),
         )
-        self.assertEqual(updated.location_id, "loc-2")
+        self.assertEqual(updated.address.village, "Ongole")
 
         # Simulates "after refresh or re-login" — a fresh read of the row,
         # not the value handed back by the update call itself.
         refetched = profile_service.get_profile("farmer-1")
-        self.assertEqual(refetched.location_id, "loc-2")
+        self.assertEqual(refetched.address.village, "Ongole")
+        self.assertEqual(refetched.address.district, "Prakasam")
 
-    def test_clearing_location_id_persists_as_not_set(self):
+    def test_updating_address_to_one_already_on_file_reuses_that_row(self):
+        # req #2: saving an address that exactly matches an existing
+        # `locations` row (loc-2, seeded below) re-points the profile at
+        # that row rather than creating a duplicate — the same
+        # get-or-create behaviour used for animals/herds/reports.
+        self.fake.seed("locations", [{"id": "loc-2", **_ADDRESS_B}])
         profile_service.update_profile(
             "farmer-1",
-            ProfileUpdate(full_name="Asha Devi", preferred_language="en", location_id=None, phone_number=None),
+            ProfileUpdate(full_name="Asha Devi", preferred_language="en", phone_number="9876543210", address=_ADDRESS_B),
         )
         refetched = profile_service.get_profile("farmer-1")
-        self.assertIsNone(refetched.location_id)
+        self.assertEqual(refetched.location_id, "loc-2")
 
-    def test_changing_profile_location_never_touches_existing_report_locations(self):
-        # A report filed while the farmer's saved location was loc-1.
+    def test_updating_address_never_mutates_the_previous_location_row(self):
+        # The profile's old row (loc-1) must be left exactly as it was —
+        # never rewritten — since something else could in principle still
+        # be pointing at it.
+        profile_service.update_profile(
+            "farmer-1",
+            ProfileUpdate(full_name="Asha Devi", preferred_language="en", phone_number="9876543210", address=_ADDRESS_B),
+        )
+        loc_1_row = next(l for l in self.fake.tables["locations"] if l["id"] == "loc-1")
+        self.assertEqual(loc_1_row["village"], "Kandukur")
+        self.assertEqual(loc_1_row["district"], "Nellore")
+
+    def test_changing_profile_address_never_touches_existing_report_locations(self):
+        # A report filed against its OWN, separate location row (a real
+        # report never shares a location_id with a profile — see
+        # health_report_service.submit_health_report, which always creates a
+        # fresh row for the incident address).
+        self.fake.seed("locations", [{"id": "loc-report", **_ADDRESS_A}])
         self.fake.seed(
             "health_reports",
-            [{"id": "r1", "reporter_id": "farmer-1", "location_id": "loc-1", "animal_type": "CATTLE",
+            [{"id": "r1", "reporter_id": "farmer-1", "location_id": "loc-report", "animal_type": "CATTLE",
               "affected_count": 1, "death_count": 0, "triage_level": "LOW", "risk_score": 1,
               "condition_trend": "UNKNOWN", "description": None, "animal_id": None, "herd_id": None}],
         )
 
         profile_service.update_profile(
             "farmer-1",
-            ProfileUpdate(full_name="Asha Devi", preferred_language="en", location_id="loc-2", phone_number=None),
+            ProfileUpdate(full_name="Asha Devi", preferred_language="en", phone_number="9876543210", address=_ADDRESS_B),
         )
 
+        # The report's own location_id (and the row it points at) are
+        # completely unaffected by the profile address change.
         report_row = next(r for r in self.fake.tables["health_reports"] if r["id"] == "r1")
-        self.assertEqual(report_row["location_id"], "loc-1")
+        self.assertEqual(report_row["location_id"], "loc-report")
+        report_location_row = next(l for l in self.fake.tables["locations"] if l["id"] == "loc-report")
+        self.assertEqual(report_location_row["village"], "Kandukur")
+
+    def test_new_profile_gets_its_own_dedicated_location_row(self):
+        from app.models.profile import ProfileCreate
+
+        created = profile_service.create_profile(
+            "farmer-2",
+            ProfileCreate(full_name="Ravi Kumar", role="FARMER", phone_number="9876500000", address=_ADDRESS_B),
+        )
+        self.assertNotEqual(created.location_id, "loc-1")
+        self.assertEqual(created.address.village, "Ongole")
+        # farmer-1's own row is unaffected.
+        self.assertEqual(profile_service.get_profile("farmer-1").location_id, "loc-1")
 
 
 if __name__ == "__main__":

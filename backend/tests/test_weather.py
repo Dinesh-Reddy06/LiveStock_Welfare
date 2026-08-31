@@ -551,12 +551,18 @@ class IncidentLocationIndependenceTestCase(_WeatherTestBase):
         )
         self.fake.seed("symptoms", [{"id": "s1", "code": "FEVER", "category": "GENERAL", "severity_weight": 3}])
 
-    def _submit(self, farmer_id, location_id):
+    def _submit(self, farmer_id, district):
+        # FINAL BUG-FIX pass, req #3/#6: the incident location is now
+        # free-text `address`, entered fresh for THIS report -- a brand-new
+        # `locations` row is created every time (see
+        # health_report_service.submit_health_report), never one shared with
+        # the farmer's profile or any other report. Tests key off the
+        # resulting district text rather than a preseeded location id.
         payload = HealthReportCreate(
             animal_type="CATTLE",
             affected_count=1,
             death_count=0,
-            location_id=location_id,
+            address={"village": f"Incident village ({district})", "district": district, "state": "Test State"},
             symptom_ids=["s1"],
         )
         return health_report_service.submit_health_report(farmer_id, payload)
@@ -565,23 +571,25 @@ class IncidentLocationIndependenceTestCase(_WeatherTestBase):
         before = profile_service.get_profile("farmer-a")
         self.assertEqual(before.location_id, LOC_HOME)
 
-        self._submit("farmer-a", LOC_FAR)  # farmer is temporarily elsewhere with the herd
+        self._submit("farmer-a", "Far District")  # farmer is temporarily elsewhere with the herd
 
         after = profile_service.get_profile("farmer-a")
         self.assertEqual(after.location_id, LOC_HOME, "submitting an incident report must never touch profiles.location_id")
 
     def test_stored_report_location_is_the_incident_location_not_the_profile_location(self):
-        response = self._submit("farmer-a", LOC_FAR)
+        response = self._submit("farmer-a", "Far District")
         stored = health_report_service.get_report_row(response.id)
-        self.assertEqual(stored["location_id"], LOC_FAR)
+        self.assertNotEqual(stored["location_id"], LOC_HOME)
+        stored_location = geo_service.get_location(stored["location_id"])
+        self.assertEqual(stored_location.district, "Far District")
 
     def test_official_jurisdiction_filtering_follows_report_location_not_farmer_profile_location(self):
         # farmer-a's saved location is Home District, but this incident is
         # reported from Far District (e.g. migrating with cattle).
-        self._submit("farmer-a", LOC_FAR)
+        self._submit("farmer-a", "Far District")
         # farmer-b's incident genuinely happens at their own Home District --
         # this must NOT show up for an official scoped to Far District only.
-        self._submit("farmer-b", LOC_HOME)
+        self._submit("farmer-b", "Home District")
 
         geo_service.set_official_districts("official-far", ["Far District"])
         summary = official_service.get_dashboard_summary("official-far")
@@ -592,8 +600,8 @@ class IncidentLocationIndependenceTestCase(_WeatherTestBase):
         self.assertEqual(summary.total_reports, 1)
 
     def test_official_jurisdiction_scoped_to_home_district_sees_the_other_report(self):
-        self._submit("farmer-a", LOC_FAR)
-        self._submit("farmer-b", LOC_HOME)
+        self._submit("farmer-a", "Far District")
+        self._submit("farmer-b", "Home District")
 
         geo_service.set_official_districts("official-home", ["Home District"])
         summary = official_service.get_dashboard_summary("official-home")

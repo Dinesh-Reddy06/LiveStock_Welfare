@@ -3,18 +3,20 @@ import { createContext, type ReactNode, useCallback, useContext, useEffect, useS
 
 import { apiClient, ApiError } from '../api/apiClient'
 import { supabaseAuth } from '../api/supabaseAuth'
-import type { Profile, ProfileUpdateInput, Role } from '../types'
+import type { Address, Profile, ProfileUpdateInput, Role } from '../types'
 
 interface SignupInput {
   email: string
   password: string
   fullName: string
   role: Role
-  locationId: string | null
+  // FINAL BUG-FIX + REQUIREMENTS CORRECTION PASS (2026, req #1): every role
+  // must supply their own free-text address at signup — never a dropdown
+  // built from other users' saved locations, and never optional.
+  address: Address
   preferredLanguage: string
-  // Optional at signup — a farmer can also add/change this later from the
-  // My Profile page via `updateProfile`.
-  phoneNumber?: string | null
+  // Mandatory for every role as of this pass (req #1).
+  phoneNumber: string
 }
 
 interface SignupOutcome {
@@ -87,8 +89,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       full_name: input.fullName,
       role: input.role,
       preferred_language: input.preferredLanguage,
-      location_id: input.locationId,
-      phone_number: input.phoneNumber ?? null,
+      address: input.address,
+      phone_number: input.phoneNumber,
     })
     setProfile(created)
     setProfileError(null)
@@ -98,7 +100,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const updated = await apiClient.put<Profile>('/profiles/me', {
       full_name: input.full_name,
       preferred_language: input.preferred_language,
-      location_id: input.location_id,
+      address: input.address,
       phone_number: input.phone_number,
     })
     setProfile(updated)

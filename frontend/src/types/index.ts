@@ -1,14 +1,33 @@
 export type Role = 'FARMER' | 'VETERINARIAN' | 'OFFICIAL' | 'PARA_VET'
 
+// ---------------------------------------------------------------------------
+// FINAL BUG-FIX + REQUIREMENTS CORRECTION PASS (2026): a plain free-text
+// address the caller types in for themselves or for the record they're
+// creating — village/block/district/state, never a value selected from a
+// dropdown of every other user's saved locations (see backend
+// app/models/reference.py's AddressInput docstring). `block` is written as
+// `string | null` to match how a saved LocationOption reads it back, but an
+// empty/omitted block is sent as `undefined` on the way up.
+export interface Address {
+  village: string
+  block?: string | null
+  district: string
+  state: string
+}
+
 export interface Profile {
   id: string
   full_name: string
   role: Role
   preferred_language: string
+  // Internal id, kept only because a couple of endpoints (weather) still
+  // key off it — never used to pick from a list of other users' locations.
   location_id: string | null
-  // Optional contact number, self-reported. Only ever returned to the
-  // profile's owner (GET/POST/PUT /profiles/me) — no other endpoint
-  // includes it yet.
+  // The caller's own editable address — always present once signup is
+  // complete, prefilled on the profile form and fully editable there.
+  address: LocationOption | null
+  // Mandatory for every role as of this pass — still nullable in the
+  // TypeScript type only to tolerate a profile row from before this change.
   phone_number: string | null
   created_at?: string
 }
@@ -16,8 +35,8 @@ export interface Profile {
 export interface ProfileUpdateInput {
   full_name: string
   preferred_language: string
-  location_id: string | null
-  phone_number: string | null
+  phone_number: string
+  address: Address
 }
 
 export interface Symptom {
@@ -45,12 +64,16 @@ export interface Animal {
   name_or_tag: string | null
   date_of_birth: string | null
   approximate_age_years: number | null
+  // The animal's own editable address (village/block/district/state) —
+  // independent of the farmer's profile address and of any report's
+  // incident address (Requirements Lock V2 section 3).
+  address: LocationOption | null
   created_at?: string
 }
 
 export interface AnimalInput {
   animal_type: AnimalType
-  location_id: string
+  address: Address
   name_or_tag: string | null
   date_of_birth: string | null
   approximate_age_years: number | null
@@ -63,12 +86,13 @@ export interface Herd {
   animal_type: AnimalType
   herd_name: string | null
   total_count: number
+  address: LocationOption | null
   created_at?: string
 }
 
 export interface HerdInput {
   animal_type: AnimalType
-  location_id: string
+  address: Address
   herd_name: string | null
   total_count: number
 }
@@ -444,6 +468,16 @@ export interface Facility {
   created_at?: string | null
 }
 
+// req #10: self-service registration of a new diagnostic center/lab (or
+// dispensary/hospital/clinic) — POST /facilities.
+export interface FacilityInput {
+  name: string
+  facility_type: FacilityType
+  address: Address
+  phone_number?: string | null
+  notes?: string | null
+}
+
 // -- F: sample collection + diagnostic referral ----------------------------
 
 export type ReferralStatus = 'REQUESTED' | 'SAMPLE_COLLECTED' | 'SENT' | 'RESULT_AVAILABLE'
@@ -521,8 +555,19 @@ export interface CaseEscalationStatusInput {
 
 // -- A: para-veterinary worker field-visit note ----------------------------
 
+// req #12/#13: structured Yes/No intervention fields alongside the free-text
+// note — never a diagnosis, only "what was done". When set, the backend
+// also writes a real vaccination/treatment record so it shows up in the
+// animal/herd's health history (see FieldVisitForm.tsx / history_service.py).
 export interface FieldVisitNoteInput {
   notes: string
+  vaccination_given: boolean
+  vaccine_name?: string | null
+  vaccination_date?: string | null
+  vaccination_notes?: string | null
+  first_aid_given: boolean
+  first_aid_details?: string | null
+  first_aid_date?: string | null
 }
 
 // ---------------------------------------------------------------------------
@@ -547,4 +592,46 @@ export interface NotificationItem {
 
 export interface UnreadCount {
   unread_count: number
+}
+
+// ---------------------------------------------------------------------------
+// req #17: Geospatial Risk Mapping — a village -> block -> district ranking
+// of real report/alert activity. `has_coordinates` is always false in this
+// deployment (no reliably-populated lat/lon on `locations`) — this is
+// intentionally a ranked hierarchy, never a map with invented coordinates.
+// ---------------------------------------------------------------------------
+
+export interface VillageRisk {
+  village: string
+  district: string
+  block: string | null
+  report_count: number
+  high_urgent_count: number
+  active_alert_count: number
+  risk_score: number
+}
+
+export interface BlockRisk {
+  block: string | null
+  report_count: number
+  high_urgent_count: number
+  active_alert_count: number
+  risk_score: number
+  villages: VillageRisk[]
+}
+
+export interface DistrictRisk {
+  district: string
+  rank: number
+  report_count: number
+  high_urgent_count: number
+  active_alert_count: number
+  risk_score: number
+  blocks: BlockRisk[]
+}
+
+export interface GeospatialRiskData {
+  window_days: number
+  has_coordinates: boolean
+  districts: DistrictRisk[]
 }

@@ -180,6 +180,20 @@ def _get_or_create_locations(supabase, locations: list = DEMO_LOCATIONS) -> dict
     return ids
 
 
+def _address_by_village(locations: list) -> dict:
+    """Maps village name -> its address dict (village/block/district/state).
+
+    FINAL BUG-FIX + REQUIREMENTS CORRECTION PASS (2026): `HealthReportCreate`
+    no longer accepts a `location_id` -- it takes the caller's own free-text
+    `address` and resolves it server-side via `geo_service.get_or_create_
+    location` (see app/models/health_report.py, app/models/reference.py).
+    This helper hands `_submit_backdated_report` the same address dict used
+    to pre-create the row via `_get_or_create_locations` above, so the
+    server-side exact-text-match lookup lands on that very row instead of
+    minting a duplicate."""
+    return {loc["village"]: loc for loc in locations}
+
+
 def _get_demo_reporter_id(supabase) -> str:
     """Reuses an existing FARMER profile — this script never invents a
     fake user, per the project's real-data-only requirement."""
@@ -218,13 +232,13 @@ def _get_symptom_ids(supabase, codes: list) -> dict:
     return found
 
 
-def _submit_backdated_report(supabase, reporter_id: str, *, location_id: str, days_ago: float,
+def _submit_backdated_report(supabase, reporter_id: str, *, address: dict, days_ago: float,
                               animal_type: str, affected_count: int, death_count: int,
                               symptom_ids: list, condition_trend: str, scenario: str,
                               animal_id: str = None, herd_id: str = None,
                               description: str = None) -> str:
     payload = HealthReportCreate(
-        location_id=location_id,
+        address=address,
         animal_type=animal_type,
         affected_count=affected_count,
         death_count=death_count,
@@ -250,10 +264,11 @@ def seed(supabase) -> None:
     reporter_id = _get_demo_reporter_id(supabase)
     symptom_ids = _get_symptom_ids(supabase, ["FEVER", "LETHARGY"])
     locations = _get_or_create_locations(supabase, DEMO_LOCATIONS)
+    addresses = _address_by_village(DEMO_LOCATIONS)
 
-    north = locations["Demo Village North"]
-    east = locations["Demo Village East"]
-    south = locations["Demo Village South"]
+    north = addresses["Demo Village North"]
+    east = addresses["Demo Village East"]
+    south = addresses["Demo Village South"]
 
     created = []
 
@@ -262,7 +277,7 @@ def seed(supabase) -> None:
     for i, days_ago in enumerate([1, 3, 6, 9]):
         created.append(
             _submit_backdated_report(
-                supabase, reporter_id, location_id=north, days_ago=days_ago,
+                supabase, reporter_id, address=north, days_ago=days_ago,
                 animal_type="CATTLE", affected_count=3, death_count=0,
                 symptom_ids=[symptom_ids["FEVER"]], condition_trend="WORSENING",
                 scenario="symptom cluster",
@@ -274,7 +289,7 @@ def seed(supabase) -> None:
     for i, days_ago in enumerate([2, 5, 8]):
         created.append(
             _submit_backdated_report(
-                supabase, reporter_id, location_id=east, days_ago=days_ago,
+                supabase, reporter_id, address=east, days_ago=days_ago,
                 animal_type="GOAT", affected_count=6, death_count=2,
                 symptom_ids=[symptom_ids["LETHARGY"]], condition_trend="WORSENING",
                 scenario="high mortality",
@@ -285,7 +300,7 @@ def seed(supabase) -> None:
     # of recent reports well above it.
     created.append(
         _submit_backdated_report(
-            supabase, reporter_id, location_id=south, days_ago=20,
+            supabase, reporter_id, address=south, days_ago=20,
             animal_type="SHEEP", affected_count=2, death_count=0,
             symptom_ids=[symptom_ids["FEVER"]], condition_trend="STABLE",
             scenario="unusual increase baseline",
@@ -294,7 +309,7 @@ def seed(supabase) -> None:
     for i, days_ago in enumerate([1, 2, 3, 4]):
         created.append(
             _submit_backdated_report(
-                supabase, reporter_id, location_id=south, days_ago=days_ago,
+                supabase, reporter_id, address=south, days_ago=days_ago,
                 animal_type="SHEEP", affected_count=3, death_count=0,
                 symptom_ids=[symptom_ids["FEVER"]], condition_trend="STABLE",
                 scenario="unusual increase spike",
@@ -392,6 +407,9 @@ def seed_broader_scenario(supabase) -> None:
     locations = _get_or_create_locations(supabase, DEMO_DISTRICT_TWO_LOCATIONS)
     west = locations["Demo Village West"]
     central = locations["Demo Village Central"]
+    addresses = _address_by_village(DEMO_DISTRICT_TWO_LOCATIONS)
+    west_addr = addresses["Demo Village West"]
+    central_addr = addresses["Demo Village Central"]
 
     # Additively extend real coverage into the new demo district(s) -- never
     # replaces a real vet/official's existing service area/jurisdiction.
@@ -419,18 +437,18 @@ def seed_broader_scenario(supabase) -> None:
 
     everyday = f"{DEMO_DESCRIPTION_PREFIX} routine report — everyday case volume for Demo District Two."
     _submit_backdated_report(
-        supabase, reporter_id, location_id=west, days_ago=25, animal_type="BUFFALO",
+        supabase, reporter_id, address=west_addr, days_ago=25, animal_type="BUFFALO",
         affected_count=1, death_count=0, symptom_ids=[symptom_ids["LETHARGY"]],
         condition_trend="STABLE", scenario="everyday", description=everyday,
     )
     _submit_backdated_report(
-        supabase, reporter_id, location_id=west, days_ago=15, animal_type="GOAT",
+        supabase, reporter_id, address=west_addr, days_ago=15, animal_type="GOAT",
         affected_count=2, death_count=0, symptom_ids=[symptom_ids["LAMENESS"]],
         condition_trend="STABLE", scenario="everyday", description=everyday,
     )
     # The lifecycle-demo report: URGENT, linked to a specific animal.
     lifecycle_report_id = _submit_backdated_report(
-        supabase, reporter_id, location_id=west, days_ago=5, animal_type="CATTLE",
+        supabase, reporter_id, address=west_addr, days_ago=5, animal_type="CATTLE",
         affected_count=4, death_count=1, symptom_ids=[symptom_ids["DIFFICULTY_BREATHING"]],
         condition_trend="STABLE", animal_id=animal_id, scenario="lifecycle demo",
         description=(
@@ -440,17 +458,17 @@ def seed_broader_scenario(supabase) -> None:
         ),
     )
     _submit_backdated_report(
-        supabase, reporter_id, location_id=central, days_ago=26, animal_type="SHEEP",
+        supabase, reporter_id, address=central_addr, days_ago=26, animal_type="SHEEP",
         affected_count=1, death_count=0, symptom_ids=[symptom_ids["WEAKNESS"]],
         condition_trend="IMPROVING", scenario="everyday", description=everyday,
     )
     _submit_backdated_report(
-        supabase, reporter_id, location_id=central, days_ago=16, animal_type="POULTRY",
+        supabase, reporter_id, address=central_addr, days_ago=16, animal_type="POULTRY",
         affected_count=2, death_count=0, symptom_ids=[symptom_ids["FEVER"]],
         condition_trend="STABLE", scenario="everyday", description=everyday,
     )
     _submit_backdated_report(
-        supabase, reporter_id, location_id=central, days_ago=6, animal_type="GOAT",
+        supabase, reporter_id, address=central_addr, days_ago=6, animal_type="GOAT",
         affected_count=3, death_count=0, symptom_ids=[symptom_ids["COUGHING"], symptom_ids["NASAL_DISCHARGE"]],
         condition_trend="STABLE", herd_id=herd_id, scenario="everyday",
         description=f"{DEMO_DESCRIPTION_PREFIX} routine report — everyday case volume for Demo District Two, linked to a herd record.",
@@ -607,6 +625,7 @@ def seed_synthetic_identities_scenario(supabase) -> None:
         supabase, DEMO_LOCATIONS + DEMO_DISTRICT_TWO_LOCATIONS + [DEMO_DISTRICT_THREE_LOCATION]
     )
     yonder = locations["Demo Village Yonder"]
+    yonder_addr = DEMO_DISTRICT_THREE_LOCATION
 
     ids = {}
     for key, email, full_name, role, phone, village_name, lang in SYNTHETIC_IDENTITIES:
@@ -639,17 +658,17 @@ def seed_synthetic_identities_scenario(supabase) -> None:
     everyday = f"{DEMO_DESCRIPTION_PREFIX} routine report -- everyday case volume for Demo District Three."
 
     _submit_backdated_report(
-        supabase, reporter_id, location_id=yonder, days_ago=10, animal_type="CATTLE",
+        supabase, reporter_id, address=yonder_addr, days_ago=10, animal_type="CATTLE",
         affected_count=2, death_count=0, symptom_ids=[symptom_ids["LAMENESS"]],
         condition_trend="STABLE", scenario="Demo District Three everyday", description=everyday,
     )
     _submit_backdated_report(
-        supabase, reporter_id, location_id=yonder, days_ago=6, animal_type="GOAT",
+        supabase, reporter_id, address=yonder_addr, days_ago=6, animal_type="GOAT",
         affected_count=1, death_count=0, symptom_ids=[symptom_ids["FEVER"]],
         condition_trend="IMPROVING", scenario="Demo District Three everyday", description=everyday,
     )
     lifecycle_report_id = _submit_backdated_report(
-        supabase, reporter_id, location_id=yonder, days_ago=3, animal_type="SHEEP",
+        supabase, reporter_id, address=yonder_addr, days_ago=3, animal_type="SHEEP",
         affected_count=3, death_count=1, symptom_ids=[symptom_ids["VOMITING"]],
         condition_trend="STABLE", scenario="district-exclusion demo",
         description=(

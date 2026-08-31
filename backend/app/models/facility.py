@@ -1,17 +1,26 @@
-"""Pydantic schemas for `facilities` — diagnostic laboratories, veterinary
-dispensaries, and hospitals/clinics (MAJOR PHASE 1, section E).
+"""Pydantic schemas for `facilities` — the Diagnostic Center/Lab directory
+(also veterinary dispensaries and hospitals/clinics).
 
 Location-aware, not GPS-aware: a facility is tied to one `locations` row and
 relevance/filtering is done by district (the coarsest reliable geographic
 signal in this system — see app/services/geo_service.py's own docstring for
-why coordinates aren't used). Reference data only; the frontend never
-hardcodes a facility list — everything here is read from the database."""
+why coordinates aren't used).
+
+FINAL BUG-FIX pass, req #10: this is now a lightweight, self-service
+registration directory rather than fixed preloaded reference data — any
+authenticated professional (veterinarian, para-vet, official) can register a
+new center via POST /facilities (see app/services/facility_service.py),
+giving its own address (never picked from a dropdown of other users'
+addresses — see AddressInput). A vet's diagnostics view only ever shows
+centers actually registered in their applicable district; there is no
+"seed every district with fake facilities" step, and an empty result is
+shown as a plain empty state, never invented."""
 from datetime import datetime
 from typing import Optional
 
 from pydantic import BaseModel, Field, field_validator
 
-from app.models.reference import LocationOut
+from app.models.reference import AddressInput, LocationOut
 
 FACILITY_TYPES = ("LABORATORY", "DISPENSARY", "HOSPITAL", "CLINIC")
 
@@ -27,15 +36,13 @@ class FacilityOut(BaseModel):
 
 
 class FacilityCreate(BaseModel):
-    """Reference-data maintenance is not a farmer/vet self-service action in
-    this milestone — no router exposes this yet (facilities are seeded
-    directly, the same way `locations`/`symptoms` reference rows are). Kept
-    here so the shape exists once a maintenance UI is actually needed,
-    rather than guessing at fields later."""
+    """POST /facilities — register a new diagnostic center/lab (or
+    dispensary/hospital/clinic). Deliberately minimal: this is a directory
+    entry, not a full facility-management workflow."""
 
     name: str = Field(min_length=1, max_length=200)
     facility_type: str
-    location_id: str
+    address: AddressInput
     phone_number: Optional[str] = None
     notes: Optional[str] = Field(default=None, max_length=1000)
 

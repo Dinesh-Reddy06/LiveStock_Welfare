@@ -51,6 +51,81 @@ app/
   core/       config (env vars) + the Supabase admin client
   auth/       JWT verification -> AuthenticatedUser, role-based dependencies
   models/     Pydantic request/response schemas
-  services/   triage_engine.py (pure logic) + Supabase data access
+  services/   triage_engine.py (pure logic) + surveillance_engine.py (pure
+              logic) + Supabase data access
   routers/    HTTP endpoints, thin — delegate to services/
 ```
+
+Roles: `FARMER`, `VETERINARIAN`, `PARA_VET`, `OFFICIAL` (see
+`app/models/profile.VALID_ROLES`). A prior `FIELD_WORKER` role was fully
+removed — code, DB role constraint (migration `drop_field_worker_role`),
+and every reference/seed script — and must not be reintroduced.
+
+## Address / location model
+
+Every address a user enters (signup, profile edit, an animal/herd/report's
+location) is free-text (`village`/`block`/`district`/`state` — see
+`app/models/reference.AddressInput`), never a dropdown built from another
+user's saved data. The backend resolves it to a `locations` row via
+`app/services/geo_service.get_or_create_location` — an exact-text-match
+lookup that reuses a row when the address genuinely matches one already on
+file (needed for the Community Surveillance engine's clustering), or
+inserts a new one otherwise. A caller is only ever re-pointed at a row;
+saving a new address never mutates the row they used to point at, so
+changing a profile's address can never retroactively change a past
+report's location or another record that happens to share a row. Phone
+number and address are mandatory on signup for every role
+(`ProfileCreate`); a profile created before this requirement (e.g. a
+developer's own early test account) is left as-is until it is next edited.
+
+## Diagnostic centers / labs
+
+Represented by the existing `facilities` table — `POST /facilities` lets a
+Veterinarian, Para-Vet, or Official register one (name, type, address,
+phone). `GET /facilities?district=` scopes results to the caller's own
+district; when none are registered there yet, the frontend shows an
+explicit "no registered diagnostic centers in this district" state rather
+than falling back to an unrelated district's list.
+
+## Demo / test data
+
+`scripts/seed_demo_surveillance_data.py` seeds a realistic, fully
+functional demo dataset directly through the real service layer (never a
+shortcut) — see the script's own module docstring for full details. Run
+from `backend/` with your `.env` pointed at a development Supabase
+project:
+
+```bash
+python -m scripts.seed_demo_surveillance_data --yes
+```
+
+It is idempotent (safe to re-run) and creates, additively, never touching
+any real account or data:
+
+- Three "Demo Village" locations with health reports tuned to trigger each
+  of the three early-warning alert types (symptom cluster, high mortality,
+  unusual increase).
+- A second demo district with everyday case volume, an animal and a herd,
+  vaccination/treatment records, two demo diagnostic facilities, and one
+  report carried through the full case lifecycle (assistance requested ->
+  claimed -> diagnostic referral -> field visit note -> official
+  escalation).
+- A third demo district covered *only* by new synthetic accounts (never
+  the real Veterinarian/Official), demonstrating district-scoped
+  notification routing, plus 8 new, genuinely-loginable demo accounts:
+
+  | Role | Email | Password |
+  |---|---|---|
+  | Farmer | `demo.farmer.priya@sih2026-demo.test` | `Demo@12345` |
+  | Farmer | `demo.farmer.arjun@sih2026-demo.test` | `Demo@12345` |
+  | Farmer | `demo.farmer.lakshmi@sih2026-demo.test` | `Demo@12345` |
+  | Veterinarian | `demo.vet.kavya@sih2026-demo.test` | `Demo@12345` |
+  | Veterinarian | `demo.vet.rahul@sih2026-demo.test` | `Demo@12345` |
+  | Veterinarian | `demo.vet.meera@sih2026-demo.test` | `Demo@12345` |
+  | Official | `demo.official.suresh@sih2026-demo.test` | `Demo@12345` |
+  | Para-Vet | `demo.paravet.anita@sih2026-demo.test` | `Demo@12345` |
+
+  **TEST/DEMO ONLY** — every one of these accounts has `full_name` prefixed
+  `[DEMO]` and an email on the reserved, non-deliverable `.test` TLD, so
+  they are never mistaken for a real user. Do not reuse this password for
+  a real account.

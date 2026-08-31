@@ -9,7 +9,7 @@ import { AnimalTypeBadge } from '../components/Badge'
 import EmptyState from '../components/EmptyState'
 import Icon from '../components/Icon'
 import PageHeader from '../components/PageHeader'
-import type { Animal, LocationOption } from '../types'
+import type { Animal } from '../types'
 
 function describeAge(animal: Animal, t: TFunction): string {
   if (animal.date_of_birth) {
@@ -27,7 +27,6 @@ function describeAge(animal: Animal, t: TFunction): string {
 export default function AnimalsListPage() {
   const { t } = useTranslation()
   const [animals, setAnimals] = useState<Animal[]>([])
-  const [locations, setLocations] = useState<LocationOption[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [deletingId, setDeletingId] = useState<string | null>(null)
@@ -36,12 +35,8 @@ export default function AnimalsListPage() {
     setLoading(true)
     setError(null)
     try {
-      const [animalList, locationList] = await Promise.all([
-        apiClient.get<Animal[]>('/animals'),
-        apiClient.get<LocationOption[]>('/reference/locations'),
-      ])
+      const animalList = await apiClient.get<Animal[]>('/animals')
       setAnimals(animalList)
-      setLocations(locationList)
     } catch {
       setError(t('animals.loadError'))
     } finally {
@@ -54,9 +49,10 @@ export default function AnimalsListPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  function locationLabel(locationId: string): string {
-    const loc = locations.find((l) => l.id === locationId)
-    return loc ? `${loc.village}, ${loc.district}` : '—'
+  // req #5: an animal's own address is carried directly on its record (no
+  // directory of every location is fetched to look this up).
+  function locationLabel(animal: Animal): string {
+    return animal.address ? `${animal.address.village}, ${animal.address.district}` : '—'
   }
 
   async function handleDelete(animalId: string) {
@@ -114,7 +110,7 @@ export default function AnimalsListPage() {
                     <AnimalTypeBadge type={animal.animal_type} />
                   </td>
                   <td data-label={t('animals.age')}>{describeAge(animal, t)}</td>
-                  <td data-label={t('animals.location')}>{locationLabel(animal.location_id)}</td>
+                  <td data-label={t('animals.location')}>{locationLabel(animal)}</td>
                   <td className="data-table-actions" data-label="Actions">
                     <Link to={`/animals/${animal.id}/history`} className="icon-link">
                       <Icon name="activity" size={15} />

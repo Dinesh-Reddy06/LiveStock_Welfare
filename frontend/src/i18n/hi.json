@@ -16,7 +16,8 @@
     "alerts": "अलर्ट",
     "escalations": "एस्केलेटेड मामले",
     "trends": "रुझान",
-    "paraVetCases": "फील्ड मामले"
+    "paraVetCases": "फील्ड मामले",
+    "geospatialRisk": "जोखिम क्षेत्र"
   },
   "dashboard": {
     "welcome": "स्वागत है, {{name}}",
@@ -289,7 +290,11 @@
     "caseTitle": "{{animalType}} — {{count}} प्रभावित",
     "deathsSuffix": ", {{count}} मृत्यु",
     "savedOn": "{{location}} · {{date}} को सहेजा गया",
-    "discardAria": "इस लंबित रिपोर्ट को हटाएं"
+    "discardAria": "इस लंबित रिपोर्ट को हटाएं",
+    "activeTab": "सक्रिय ({{count}})",
+    "resolvedTab": "समाधान हो गया ({{count}})",
+    "emptyResolvedTitle": "अभी तक कोई समाधानित रिपोर्ट नहीं",
+    "emptyResolvedDescription": "पशु चिकित्सा फॉलो-अप को समाधानित चिह्नित किए जाने पर रिपोर्ट यहाँ आ जाएंगी।"
   },
   "notifications": {
     "heading": "सूचनाएं",
@@ -369,7 +374,17 @@
     "addNoteHint": "आपने फील्ड में जो देखा या किया उसे दर्ज करें। इससे मामले की स्थिति कभी नहीं बदलती और न ही यह दावा करता है — गंभीर मामले के निर्णय नियुक्त पशु चिकित्सक के पास ही रहते हैं।",
     "saveNote": "नोट सहेजें",
     "saveNoteFailed": "यह नोट सहेजा नहीं जा सका।",
-    "caseActivityHeading": "मामले की गतिविधि"
+    "caseActivityHeading": "मामले की गतिविधि",
+    "visitNotesLabel": "टिप्पणियाँ",
+    "vaccinationGiven": "टीकाकरण दिया गया?",
+    "vaccineNameLabel": "टीके का नाम",
+    "vaccinationDateLabel": "दी गई तारीख (यदि ज्ञात हो)",
+    "vaccinationNotesLabel": "टीकाकरण टिप्पणियाँ (वैकल्पिक)",
+    "firstAidGiven": "प्राथमिक चिकित्सा / पट्टी दी गई?",
+    "firstAidDetailsLabel": "क्या किया गया",
+    "firstAidDateLabel": "दी गई तारीख (यदि ज्ञात हो)",
+    "vaccineNameRequired": "कृपया टीके का नाम दर्ज करें।",
+    "firstAidDetailsRequired": "कृपया दी गई प्राथमिक चिकित्सा का विवरण दें।"
   },
   "caseTimeline": {
     "noActivity": "अभी तक कोई गतिविधि नहीं।"
@@ -404,7 +419,17 @@
     "escalationReasonPlaceholder": "इस मामले को अधिकारी के ध्यान की आवश्यकता क्यों है?",
     "escalateButton": "एस्केलेट करें",
     "escalatingButton": "एस्केलेट किया जा रहा है…",
-    "escalationFailed": "इस मामले को एस्केलेट नहीं किया जा सका।"
+    "escalationFailed": "इस मामले को एस्केलेट नहीं किया जा सका।",
+    "noRegisteredCenters": "{{district}} में अभी तक कोई सक्रिय पंजीकृत डायग्नोस्टिक केंद्र नहीं है।",
+    "registerFacility": "डायग्नोस्टिक केंद्र पंजीकृत करें",
+    "registerFacilityHeading": "नया डायग्नोस्टिक केंद्र पंजीकृत करें",
+    "registerFacilityHint": "एक वास्तविक डायग्नोस्टिक केंद्र/लैब जोड़ें ताकि वह इस ज़िले के लिए यहाँ दिखे। कभी भी काल्पनिक नहीं — केवल वही सुविधा पंजीकृत करें जो वास्तव में मौजूद है।",
+    "facilityNameLabel": "सुविधा का नाम",
+    "facilityTypeLabel": "सुविधा प्रकार",
+    "facilityPhoneLabel": "फ़ोन नंबर (वैकल्पिक)",
+    "registeringButton": "पंजीकृत हो रहा है…",
+    "registerFacilitySubmit": "सुविधा पंजीकृत करें",
+    "registerFacilityFailed": "यह सुविधा पंजीकृत नहीं की जा सकी।"
   },
   "weather": {
     "localWeatherHeading": "स्थानीय मौसम",
@@ -440,12 +465,9 @@
     "description": "रिपोर्टों पर फॉलो-अप के लिए अपना विवरण अद्यतन रखें।",
     "fullName": "पूरा नाम",
     "preferredLanguage": "पसंदीदा भाषा",
-    "phoneNumber": "फ़ोन नंबर (वैकल्पिक)",
+    "phoneNumber": "फ़ोन नंबर",
     "phonePlaceholder": "आपकी रिपोर्टों पर फॉलो-अप के लिए",
     "phonePrivacyHint": "निजी रखा गया — केवल आपकी अपनी रिपोर्टों पर फॉलो-अप के लिए उपयोग किया जाता है, और केवल आपको यहां दिखाई देता है।",
-    "savedLocation": "सहेजा गया स्थान",
-    "locationsLoadError": "सहेजे गए स्थान विकल्प लोड नहीं हो सके।",
-    "locationHint": "जब आप स्वास्थ्य समस्या दर्ज करते हैं तो यह डिफ़ॉल्ट स्थान के रूप में उपयोग होता है। यदि आप अपने झुंड के साथ कहीं और होते समय कोई पशु बीमार पड़ता है, तो आप उस समय उस स्थान से रिपोर्ट कर सकते हैं — यहां सहेजा गया स्थान नहीं बदलेगा।",
     "saveFailed": "आपकी प्रोफ़ाइल सहेजी नहीं जा सकी।",
     "saveSuccess": "आपकी प्रोफ़ाइल अपडेट कर दी गई है।",
     "vetServiceAreasTitle": "सेवा क्षेत्र",
@@ -455,14 +477,19 @@
     "paraVetServiceAreasEmptyHint": "कोई जिला चयनित नहीं — आपको हर जिले से मामले दिखाई देंगे।",
     "officialJurisdictionTitle": "क्षेत्राधिकार",
     "officialJurisdictionDescription": "जिन जिलों के लिए आप ज़िम्मेदार हैं। आपका डैशबोर्ड, अलर्ट और रुझान इन जिलों तक सीमित हैं — पहले की तरह हर जिला देखने के लिए इसे खाली छोड़ दें।",
-    "officialJurisdictionEmptyHint": "कोई जिला चयनित नहीं — आपको हर जिले का निगरानी डेटा दिखाई देगा।"
+    "officialJurisdictionEmptyHint": "कोई जिला चयनित नहीं — आपको हर जिले का निगरानी डेटा दिखाई देगा।",
+    "addressHeading": "आपका पता",
+    "addressHint": "आपका अपना गाँव/ब्लॉक/ज़िला/राज्य। इसे बदलने से केवल आपकी प्रोफ़ाइल अपडेट होती है — यह पहले से दर्ज किसी भी रिपोर्ट, पशु, या झुंड के पते को कभी नहीं बदलता।"
   },
   "districtAssignment": {
     "loadError": "जिले लोड नहीं हो सके। कृपया अपना कनेक्शन जांचें और पुनः प्रयास करें।",
-    "noDistricts": "अभी तक कोई जिला दर्ज नहीं है।",
-    "selectedCount": "{{count}} चयनित।",
     "saveError": "सहेजा नहीं जा सका। कृपया पुनः प्रयास करें।",
-    "saved": "सहेजा गया।"
+    "saved": "सहेजा गया।",
+    "addLabel": "एक ज़िला जोड़ें",
+    "addPlaceholder": "उदाहरण: गुंटूर",
+    "add": "जोड़ें",
+    "addHint": "जब आप ऊपर अपना पता सहेजते हैं तो आपका अपना ज़िला स्वतः जुड़ जाता है। आप जिन अतिरिक्त ज़िलों को भी कवर करते हैं उन्हें यहाँ जोड़ें।",
+    "remove": "{{district}} हटाएं"
   },
   "animals": {
     "heading": "मेरे पशु",
@@ -495,7 +522,6 @@
     "location": "स्थान",
     "dateOfBirth": "जन्म तिथि (यदि ज्ञात हो)",
     "approximateAge": "लगभग उम्र (वर्षों में, यदि जन्मतिथि अज्ञात हो)",
-    "selectLocationError": "कृपया एक स्थान चुनें।",
     "bothAgeFieldsError": "जन्म तिथि या लगभग उम्र में से कोई एक दर्ज करें, दोनों नहीं।",
     "saveFailed": "इस पशु को सहेजा नहीं जा सका।",
     "addAnimal": "पशु जोड़ें"
@@ -525,7 +551,6 @@
     "herdNamePlaceholder": "जैसे पिछवाड़े का समूह",
     "totalCount": "इस झुंड में पशुओं की संख्या",
     "location": "स्थान",
-    "selectLocationError": "कृपया एक स्थान चुनें।",
     "minCountError": "झुंड की संख्या कम से कम 1 होनी चाहिए।",
     "saveFailed": "इस झुंड को सहेजा नहीं जा सका।",
     "addHerd": "झुंड जोड़ें"
@@ -575,7 +600,8 @@
     "unclaimedHeading": "अनक्लेम्ड अनुरोध ({{count}})",
     "myCasesHeading": "मेरे मामले ({{count}})",
     "reviewCase": "मामले की समीक्षा करें",
-    "claimCase": "मामले का दावा करें"
+    "claimCase": "मामले का दावा करें",
+    "myResolvedCasesHeading": "मेरे समाधानित मामले ({{count}})"
   },
   "paraVetDashboard": {
     "heading": "फील्ड मामले",
@@ -586,7 +612,9 @@
     "loadError": "मामले लोड नहीं हो सके। कृपया अपना कनेक्शन जांचें और पुनः प्रयास करें।",
     "emptyTitle": "अभी कोई मामला नहीं",
     "emptyDescription": "किसान द्वारा पशु चिकित्सा सहायता का अनुरोध करते ही मामले यहां दिखाई देंगे।",
-    "reviewCase": "मामले की समीक्षा करें"
+    "reviewCase": "मामले की समीक्षा करें",
+    "activeCasesHeading": "सक्रिय मामले ({{count}})",
+    "resolvedCasesHeading": "समाधानित मामले ({{count}})"
   },
   "officialDashboard": {
     "heading": "सामुदायिक निगरानी",
@@ -727,14 +755,18 @@
       "email": "ईमेल",
       "password": "पासवर्ड",
       "preferredLanguage": "पसंदीदा भाषा",
-      "phoneNumber": "फ़ोन नंबर (वैकल्पिक)",
+      "phoneNumber": "फ़ोन नंबर",
       "phonePlaceholderFarmer": "आपकी रिपोर्टों पर फॉलो-अप के लिए",
-      "phonePlaceholderOther": "वैकल्पिक संपर्क नंबर",
+      "phonePlaceholderOther": "संपर्क नंबर",
       "submit": "साइन अप करें",
       "submitting": "खाता बनाया जा रहा है…",
       "failed": "साइन अप विफल रहा। कृपया पुनः प्रयास करें।",
       "haveAccount": "पहले से खाता है?",
-      "logIn": "लॉग इन करें"
+      "logIn": "लॉग इन करें",
+      "phoneRequired": "कृपया अपना फ़ोन नंबर दर्ज करें।",
+      "addressRequired": "कृपया पूरा पता दर्ज करें (गाँव, ज़िला, और राज्य)।",
+      "addressHeading": "आपका पता",
+      "addressHint": "आपका अपना गाँव/ब्लॉक/ज़िला/राज्य — आपके सहेजे गए डिफ़ॉल्ट पते के रूप में उपयोग किया जाता है, कभी भी अन्य उपयोगकर्ताओं के पतों की सूची के रूप में साझा नहीं किया जाता।"
     },
     "noAccess": {
       "heading": "इस खाते के लिए अभी कोई डैशबोर्ड नहीं है",
@@ -777,5 +809,39 @@
     "waitingToSync": "{{count}} रिपोर्ट अभी भी सिंक होने की प्रतीक्षा में है।",
     "waitingToSync_other": "{{count}} रिपोर्टें अभी भी सिंक होने की प्रतीक्षा में हैं।",
     "retryNow": "अभी पुनः प्रयास करें"
+  },
+  "address": {
+    "village": "गाँव",
+    "villagePlaceholder": "उदाहरण: कंदुकुर",
+    "blockOptional": "ब्लॉक (वैकल्पिक)",
+    "blockPlaceholder": "उदाहरण: कंदुकुर ब्लॉक",
+    "district": "ज़िला",
+    "districtPlaceholder": "उदाहरण: नेल्लोर",
+    "state": "राज्य",
+    "statePlaceholder": "उदाहरण: आंध्र प्रदेश"
+  },
+  "officialGeospatialRisk": {
+    "heading": "भौगोलिक जोखिम",
+    "description": "पिछले {{days}} दिनों की रिपोर्ट और अलर्ट के आधार पर।",
+    "loadError": "भौगोलिक जोखिम डेटा लोड नहीं हो सका। कृपया अपना कनेक्शन जांचें और पुनः प्रयास करें।",
+    "noMapExplanation": "यह एक रैंक की गई तालिका है, नक्शा नहीं — इस डिप्लॉयमेंट में गाँव-स्तर के विश्वसनीय निर्देशांक दर्ज नहीं हैं, इसलिए जोखिम वाले क्षेत्रों को नक्शे पर दिखाने के बजाय वास्तविक रिपोर्ट और अलर्ट गतिविधि के आधार पर रैंक किया गया है।",
+    "emptyTitle": "अभी तक कोई जोखिम डेटा नहीं",
+    "emptyDescription": "रिपोर्ट या अलर्ट आने पर ज़िलों को यहाँ जोखिम के अनुसार रैंक किया जाएगा।",
+    "districtsHeading": "जोखिम अनुसार ज़िले",
+    "districtsHint": "रिपोर्ट की मात्रा, उच्च/अत्यावश्यक गंभीरता, और सक्रिय अलर्ट के आधार पर रैंक किया गया।",
+    "colRank": "रैंक",
+    "colDistrict": "ज़िला",
+    "colRiskScore": "जोखिम स्कोर",
+    "colReports": "रिपोर्ट",
+    "colHighUrgent": "उच्च/अत्यावश्यक",
+    "colActiveAlerts": "सक्रिय अलर्ट",
+    "colBlock": "ब्लॉक",
+    "colVillage": "गाँव",
+    "drilldownHeading": "ब्लॉक और गाँव का विवरण",
+    "drilldownHint": "इसके ब्लॉक देखने के लिए एक ज़िला खोलें, और गाँव देखने के लिए एक ब्लॉक खोलें।",
+    "blocksCount": "{{count}} ब्लॉक",
+    "villagesCount": "{{count}} गाँव",
+    "noBlockData": "इस ज़िले के लिए कोई ब्लॉक-स्तर डेटा नहीं है।",
+    "noBlockLabel": "कोई ब्लॉक दर्ज नहीं"
   }
 }

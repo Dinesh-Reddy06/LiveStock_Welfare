@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 
 import { apiClient } from '../api/apiClient'
 import { useAuth } from '../context/AuthContext'
-import type { LocationOption, WeatherContext } from '../types'
+import type { WeatherContext } from '../types'
 import Card from './Card'
 import Icon, { type IconName } from './Icon'
 
@@ -24,27 +24,33 @@ function iconForCondition(condition: string | null): IconName {
  * practical, non-diagnostic advisory. Reuses GET /profiles/me/weather ->
  * weather_service.get_weather_context, the same weather integration and
  * cache every other Phase 7 surface uses — nothing weather-specific is
- * duplicated here. Best-effort like every weather surface in this app:
- * unavailable weather never breaks the rest of the dashboard.
+ * duplicated here (FINAL BUG-FIX PASS: this untouched, verified only that
+ * the address rework below doesn't disturb it). Best-effort like every
+ * weather surface in this app: unavailable weather never breaks the rest
+ * of the dashboard.
+ *
+ * The location label under the temperature used to be looked up by
+ * fetching the entire `/reference/locations` directory and matching the
+ * farmer's `location_id` against it — that directory is exactly the
+ * "every user's address exposed as a selectable/browsable list" shape
+ * Requirements Lock V2 section 19 forbids. The farmer's own profile
+ * response already carries their resolved address (`profile.address`), so
+ * the label is read directly from that instead — no directory fetch here
+ * at all.
  */
 export default function FarmerWeatherCard() {
   const { t } = useTranslation()
   const { profile } = useAuth()
   const [context, setContext] = useState<WeatherContext | null>(null)
-  const [locations, setLocations] = useState<LocationOption[]>([])
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
     let cancelled = false
     setLoading(true)
-    Promise.all([
-      apiClient.get<WeatherContext>('/profiles/me/weather'),
-      apiClient.get<LocationOption[]>('/reference/locations'),
-    ])
-      .then(([weatherContext, locationList]) => {
-        if (cancelled) return
-        setContext(weatherContext)
-        setLocations(locationList)
+    apiClient
+      .get<WeatherContext>('/profiles/me/weather')
+      .then((weatherContext) => {
+        if (!cancelled) setContext(weatherContext)
       })
       .catch(() => {
         if (!cancelled) setContext(null)
@@ -58,8 +64,7 @@ export default function FarmerWeatherCard() {
   }, [])
 
   const weather = context?.weather ?? null
-  const savedLocation = profile?.location_id ? locations.find((loc) => loc.id === profile.location_id) : undefined
-  const locationLabel = savedLocation ? `${savedLocation.village}, ${savedLocation.district}` : undefined
+  const locationLabel = profile?.address ? `${profile.address.village}, ${profile.address.district}` : undefined
   // The backend's own threshold-based advisories (heat/humidity/rainfall)
   // carry a stable `code` — render our own translated title/message keyed
   // by that code (interpolating the raw reading), rather than the

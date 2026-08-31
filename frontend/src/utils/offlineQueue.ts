@@ -1,5 +1,5 @@
 import { apiClient } from '../api/apiClient'
-import type { HealthReportResponse } from '../types'
+import type { Address, HealthReportResponse } from '../types'
 
 // Offline health-report queue (part of the PWA requirement) — lets a
 // farmer submit a report while genuinely offline without losing it or
@@ -17,7 +17,11 @@ export interface QueuedHealthReportPayload {
   animal_type: string
   affected_count: number
   death_count: number
-  location_id: string
+  // FINAL BUG-FIX + REQUIREMENTS CORRECTION PASS (2026): the incident
+  // location is now the free-text address the farmer typed for this
+  // report, not an id picked from a directory of every saved location
+  // (see backend app/models/health_report.py's HealthReportCreate).
+  address: Address
   symptom_ids: string[]
   condition_trend: string
   description: string | null

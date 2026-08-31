@@ -8,12 +8,11 @@ import { AnimalTypeBadge } from '../components/Badge'
 import EmptyState from '../components/EmptyState'
 import Icon from '../components/Icon'
 import PageHeader from '../components/PageHeader'
-import type { Herd, LocationOption } from '../types'
+import type { Herd } from '../types'
 
 export default function HerdsListPage() {
   const { t } = useTranslation()
   const [herds, setHerds] = useState<Herd[]>([])
-  const [locations, setLocations] = useState<LocationOption[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [deletingId, setDeletingId] = useState<string | null>(null)
@@ -22,12 +21,8 @@ export default function HerdsListPage() {
     setLoading(true)
     setError(null)
     try {
-      const [herdList, locationList] = await Promise.all([
-        apiClient.get<Herd[]>('/herds'),
-        apiClient.get<LocationOption[]>('/reference/locations'),
-      ])
+      const herdList = await apiClient.get<Herd[]>('/herds')
       setHerds(herdList)
-      setLocations(locationList)
     } catch {
       setError(t('herds.loadError'))
     } finally {
@@ -40,9 +35,10 @@ export default function HerdsListPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  function locationLabel(locationId: string): string {
-    const loc = locations.find((l) => l.id === locationId)
-    return loc ? `${loc.village}, ${loc.district}` : '—'
+  // req #5: a herd's own address is carried directly on its record (no
+  // directory of every location is fetched to look this up).
+  function locationLabel(herd: Herd): string {
+    return herd.address ? `${herd.address.village}, ${herd.address.district}` : '—'
   }
 
   async function handleDelete(herdId: string) {
@@ -100,7 +96,7 @@ export default function HerdsListPage() {
                     <AnimalTypeBadge type={herd.animal_type} />
                   </td>
                   <td data-label={t('herds.count')}>{herd.total_count}</td>
-                  <td data-label={t('herds.location')}>{locationLabel(herd.location_id)}</td>
+                  <td data-label={t('herds.location')}>{locationLabel(herd)}</td>
                   <td className="data-table-actions" data-label="Actions">
                     <Link to={`/herds/${herd.id}/history`} className="icon-link">
                       <Icon name="activity" size={15} />

@@ -4,24 +4,28 @@ import { useTranslation } from 'react-i18next'
 
 import { apiClient, ApiError } from '../api/apiClient'
 import Alert from '../components/Alert'
+import AddressFields, { addressFromLocation, emptyAddress, isAddressComplete } from '../components/AddressFields'
 import Card from '../components/Card'
 import Icon from '../components/Icon'
-import type { AnimalType, Herd, HerdInput, LocationOption } from '../types'
+import { useAuth } from '../context/AuthContext'
+import type { Address, AnimalType, Herd, HerdInput } from '../types'
 
 const ANIMAL_TYPES: AnimalType[] = ['CATTLE', 'BUFFALO', 'GOAT', 'SHEEP', 'POULTRY', 'OTHER']
 
 export default function HerdFormPage() {
   const { t } = useTranslation()
+  const { profile } = useAuth()
   const { herdId } = useParams<{ herdId?: string }>()
   const isEditing = Boolean(herdId)
   const navigate = useNavigate()
 
-  const [locations, setLocations] = useState<LocationOption[]>([])
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(Boolean(herdId))
   const [loadError, setLoadError] = useState<string | null>(null)
 
   const [animalType, setAnimalType] = useState<AnimalType>('CATTLE')
-  const [locationId, setLocationId] = useState('')
+  // req #5 (herds follow the same pattern as animals): free-text, editable,
+  // prefilled from the farmer's own profile address for a new herd.
+  const [address, setAddress] = useState<Address>(emptyAddress())
   const [herdName, setHerdName] = useState('')
   const [totalCount, setTotalCount] = useState(1)
 
@@ -29,23 +33,19 @@ export default function HerdFormPage() {
   const [formError, setFormError] = useState<string | null>(null)
 
   useEffect(() => {
+    if (!herdId) {
+      if (profile?.address) setAddress(addressFromLocation(profile.address))
+      return
+    }
     let cancelled = false
     async function load() {
       try {
-        const locationList = await apiClient.get<LocationOption[]>('/reference/locations')
+        const herd = await apiClient.get<Herd>(`/herds/${herdId}`)
         if (cancelled) return
-        setLocations(locationList)
-
-        if (herdId) {
-          const herd = await apiClient.get<Herd>(`/herds/${herdId}`)
-          if (cancelled) return
-          setAnimalType(herd.animal_type)
-          setLocationId(herd.location_id)
-          setHerdName(herd.herd_name ?? '')
-          setTotalCount(herd.total_count)
-        } else if (locationList.length > 0) {
-          setLocationId(locationList[0].id)
-        }
+        setAnimalType(herd.animal_type)
+        setAddress(addressFromLocation(herd.address))
+        setHerdName(herd.herd_name ?? '')
+        setTotalCount(herd.total_count)
       } catch {
         if (!cancelled) setLoadError(t('herdForm.loadError'))
       } finally {
@@ -56,14 +56,14 @@ export default function HerdFormPage() {
     return () => {
       cancelled = true
     }
-  }, [herdId, t])
+  }, [herdId, profile, t])
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
     setFormError(null)
 
-    if (!locationId) {
-      setFormError(t('herdForm.selectLocationError'))
+    if (!isAddressComplete(address)) {
+      setFormError(t('auth.signup.addressRequired'))
       return
     }
     if (totalCount < 1) {
@@ -73,7 +73,7 @@ export default function HerdFormPage() {
 
     const payload: HerdInput = {
       animal_type: animalType,
-      location_id: locationId,
+      address,
       herd_name: herdName.trim() || null,
       total_count: totalCount,
     }
@@ -130,29 +130,21 @@ export default function HerdFormPage() {
               />
             </label>
 
-            <div className="form-row">
-              <label>
-                {t('herdForm.totalCount')}
-                <input
-                  type="number"
-                  min={1}
-                  value={totalCount}
-                  onChange={(e) => setTotalCount(Number(e.target.value))}
-                  required
-                />
-              </label>
+            <label>
+              {t('herdForm.totalCount')}
+              <input
+                type="number"
+                min={1}
+                value={totalCount}
+                onChange={(e) => setTotalCount(Number(e.target.value))}
+                required
+              />
+            </label>
 
-              <label>
-                {t('herdForm.location')}
-                <select value={locationId} onChange={(e) => setLocationId(e.target.value)}>
-                  {locations.map((loc) => (
-                    <option key={loc.id} value={loc.id}>
-                      {loc.village}, {loc.district}, {loc.state}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
+            <h2 className="section-heading" style={{ fontSize: '0.95rem' }}>
+              {t('herdForm.location')}
+            </h2>
+            <AddressFields value={address} onChange={setAddress} />
 
             {formError && <Alert variant="error">{formError}</Alert>}
 

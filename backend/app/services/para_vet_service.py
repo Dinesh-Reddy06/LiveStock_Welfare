@@ -64,5 +64,21 @@ def list_cases(para_vet_id: str) -> List[VetCaseListItem]:
     return items
 
 
-def add_field_visit_note(report_id: str, para_vet_id: str, notes: str):
-    return health_report_service.add_field_visit_note(report_id, para_vet_id, notes)
+def add_field_visit_note(report_id: str, para_vet_id: str, payload) -> "health_report_service.HealthReportDetail":
+    """Thin passthrough to health_report_service.add_field_visit_note --
+    kept here so the router only ever imports para_vet_service, matching
+    the rest of this module's pattern. `payload` is a
+    models.health_report.FieldVisitNoteCreate (see that model for the
+    structured vaccination/first-aid fields, req #12/#13)."""
+    return health_report_service.add_field_visit_note(
+        report_id,
+        para_vet_id,
+        payload.notes,
+        vaccination_given=payload.vaccination_given,
+        vaccine_name=payload.vaccine_name,
+        vaccination_date=payload.vaccination_date,
+        vaccination_notes=payload.vaccination_notes,
+        first_aid_given=payload.first_aid_given,
+        first_aid_details=payload.first_aid_details,
+        first_aid_date=payload.first_aid_date,
+    )

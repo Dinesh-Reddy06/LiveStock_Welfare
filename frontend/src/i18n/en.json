@@ -16,7 +16,8 @@
     "alerts": "Alerts",
     "escalations": "Escalated cases",
     "trends": "Trends",
-    "paraVetCases": "Field cases"
+    "paraVetCases": "Field cases",
+    "geospatialRisk": "Risk areas"
   },
   "dashboard": {
     "welcome": "Welcome, {{name}}",
@@ -289,7 +290,11 @@
     "caseTitle": "{{animalType}} — {{count}} affected",
     "deathsSuffix": ", {{count}} death(s)",
     "savedOn": "{{location}} · Saved {{date}}",
-    "discardAria": "Discard this pending report"
+    "discardAria": "Discard this pending report",
+    "activeTab": "Active ({{count}})",
+    "resolvedTab": "Resolved ({{count}})",
+    "emptyResolvedTitle": "No resolved reports yet",
+    "emptyResolvedDescription": "Reports move here once veterinary follow-up is marked resolved."
   },
   "notifications": {
     "heading": "Notifications",
@@ -369,7 +374,17 @@
     "addNoteHint": "Record what you observed or did in the field. This never changes the case status or claims it — serious case decisions stay with the assigned veterinarian.",
     "saveNote": "Save note",
     "saveNoteFailed": "Could not save this note.",
-    "caseActivityHeading": "Case activity"
+    "caseActivityHeading": "Case activity",
+    "visitNotesLabel": "Notes",
+    "vaccinationGiven": "Vaccination given?",
+    "vaccineNameLabel": "Vaccine name",
+    "vaccinationDateLabel": "Date given (if known)",
+    "vaccinationNotesLabel": "Vaccination notes (optional)",
+    "firstAidGiven": "First aid / bandage given?",
+    "firstAidDetailsLabel": "What was done",
+    "firstAidDateLabel": "Date given (if known)",
+    "vaccineNameRequired": "Please enter the vaccine name.",
+    "firstAidDetailsRequired": "Please describe the first aid given."
   },
   "caseTimeline": {
     "noActivity": "No activity yet."
@@ -404,7 +419,17 @@
     "escalationReasonPlaceholder": "Why does this case need official attention?",
     "escalateButton": "Escalate",
     "escalatingButton": "Escalating…",
-    "escalationFailed": "Could not escalate this case."
+    "escalationFailed": "Could not escalate this case.",
+    "noRegisteredCenters": "No active registered diagnostic centers in {{district}} yet.",
+    "registerFacility": "Register a diagnostic center",
+    "registerFacilityHeading": "Register a new diagnostic center",
+    "registerFacilityHint": "Add a real diagnostic center/lab so it appears here for this district. Never invented — only register a facility that actually exists.",
+    "facilityNameLabel": "Facility name",
+    "facilityTypeLabel": "Facility type",
+    "facilityPhoneLabel": "Phone number (optional)",
+    "registeringButton": "Registering…",
+    "registerFacilitySubmit": "Register facility",
+    "registerFacilityFailed": "Could not register this facility."
   },
   "weather": {
     "localWeatherHeading": "Local weather",
@@ -440,12 +465,9 @@
     "description": "Keep your details up to date for follow-up on reports.",
     "fullName": "Full name",
     "preferredLanguage": "Preferred language",
-    "phoneNumber": "Phone number (optional)",
+    "phoneNumber": "Phone number",
     "phonePlaceholder": "For follow-up on your reports",
     "phonePrivacyHint": "Kept private — only used for follow-up on your own reports, and only visible to you here.",
-    "savedLocation": "Saved location",
-    "locationsLoadError": "Could not load saved-location options.",
-    "locationHint": "Used as the default location when you report a health issue. If an animal falls sick while you're elsewhere with your herd, you can still report from that location at the time — it won't change what's saved here.",
     "saveFailed": "Could not save your profile.",
     "saveSuccess": "Your profile has been updated.",
     "vetServiceAreasTitle": "Service areas",
@@ -455,14 +477,19 @@
     "paraVetServiceAreasEmptyHint": "No districts selected — you'll see cases from every district.",
     "officialJurisdictionTitle": "Jurisdiction",
     "officialJurisdictionDescription": "Districts you're responsible for. Your dashboard, alerts, and trends are scoped to these districts — leave this empty to see every district, same as before.",
-    "officialJurisdictionEmptyHint": "No districts selected — you'll see surveillance data for every district."
+    "officialJurisdictionEmptyHint": "No districts selected — you'll see surveillance data for every district.",
+    "addressHeading": "Your address",
+    "addressHint": "Your own village/block/district/state. Editing this only updates your profile — it never changes any report, animal, or herd address already on file."
   },
   "districtAssignment": {
     "loadError": "Could not load districts. Please check your connection and try again.",
-    "noDistricts": "No districts are on file yet.",
-    "selectedCount": "{{count}} selected.",
     "saveError": "Could not save. Please try again.",
-    "saved": "Saved."
+    "saved": "Saved.",
+    "addLabel": "Add a district",
+    "addPlaceholder": "e.g. Guntur",
+    "add": "Add",
+    "addHint": "Your own district is added automatically when you save your address above. Add any extra districts you also cover.",
+    "remove": "Remove {{district}}"
   },
   "animals": {
     "heading": "My animals",
@@ -495,7 +522,6 @@
     "location": "Location",
     "dateOfBirth": "Date of birth (if known)",
     "approximateAge": "Approximate age in years (if DOB unknown)",
-    "selectLocationError": "Please select a location.",
     "bothAgeFieldsError": "Enter either a date of birth or an approximate age, not both.",
     "saveFailed": "Could not save this animal.",
     "addAnimal": "Add animal"
@@ -525,7 +551,6 @@
     "herdNamePlaceholder": "e.g. Backyard flock",
     "totalCount": "Number of animals in this herd",
     "location": "Location",
-    "selectLocationError": "Please select a location.",
     "minCountError": "Herd count must be at least 1.",
     "saveFailed": "Could not save this herd.",
     "addHerd": "Add herd"
@@ -575,7 +600,8 @@
     "unclaimedHeading": "Unclaimed requests ({{count}})",
     "myCasesHeading": "My cases ({{count}})",
     "reviewCase": "Review case",
-    "claimCase": "Claim case"
+    "claimCase": "Claim case",
+    "myResolvedCasesHeading": "My resolved cases ({{count}})"
   },
   "paraVetDashboard": {
     "heading": "Field cases",
@@ -586,7 +612,9 @@
     "loadError": "Could not load cases. Please check your connection and try again.",
     "emptyTitle": "No cases right now",
     "emptyDescription": "Cases will appear here once a farmer has requested veterinary assistance.",
-    "reviewCase": "Review case"
+    "reviewCase": "Review case",
+    "activeCasesHeading": "Active cases ({{count}})",
+    "resolvedCasesHeading": "Resolved cases ({{count}})"
   },
   "officialDashboard": {
     "heading": "Community surveillance",
@@ -727,14 +755,18 @@
       "email": "Email",
       "password": "Password",
       "preferredLanguage": "Preferred language",
-      "phoneNumber": "Phone number (optional)",
+      "phoneNumber": "Phone number",
       "phonePlaceholderFarmer": "For follow-up on your reports",
-      "phonePlaceholderOther": "Optional contact number",
+      "phonePlaceholderOther": "Contact number",
       "submit": "Sign up",
       "submitting": "Creating account…",
       "failed": "Signup failed. Please try again.",
       "haveAccount": "Already have an account?",
-      "logIn": "Log in"
+      "logIn": "Log in",
+      "phoneRequired": "Please enter your phone number.",
+      "addressRequired": "Please enter a complete address (village, district, and state).",
+      "addressHeading": "Your address",
+      "addressHint": "Your own village/block/district/state — used as your saved default address, never shared as a directory of other users' addresses."
     },
     "noAccess": {
       "heading": "No dashboard for this account yet",
@@ -777,5 +809,39 @@
     "waitingToSync": "{{count}} report still waiting to sync.",
     "waitingToSync_other": "{{count}} reports still waiting to sync.",
     "retryNow": "Retry now"
+  },
+  "address": {
+    "village": "Village",
+    "villagePlaceholder": "e.g. Kandukur",
+    "blockOptional": "Block (optional)",
+    "blockPlaceholder": "e.g. Kandukur Block",
+    "district": "District",
+    "districtPlaceholder": "e.g. Nellore",
+    "state": "State",
+    "statePlaceholder": "e.g. Andhra Pradesh"
+  },
+  "officialGeospatialRisk": {
+    "heading": "Geospatial risk",
+    "description": "Based on reports and alerts from the last {{days}} days.",
+    "loadError": "Could not load geospatial risk data. Please check your connection and try again.",
+    "noMapExplanation": "This is a ranked table, not a map — this deployment has no reliable village-level coordinates on file, so risk areas are ranked by real report and alert activity instead of shown on a map.",
+    "emptyTitle": "No risk data yet",
+    "emptyDescription": "Once reports or alerts come in, districts will be ranked here by risk.",
+    "districtsHeading": "Districts by risk",
+    "districtsHint": "Ranked by report volume, high/urgent severity, and active alerts.",
+    "colRank": "Rank",
+    "colDistrict": "District",
+    "colRiskScore": "Risk score",
+    "colReports": "Reports",
+    "colHighUrgent": "High/urgent",
+    "colActiveAlerts": "Active alerts",
+    "colBlock": "Block",
+    "colVillage": "Village",
+    "drilldownHeading": "Block & village breakdown",
+    "drilldownHint": "Expand a district to see its blocks, and a block to see its villages.",
+    "blocksCount": "{{count}} block(s)",
+    "villagesCount": "{{count}} village(s)",
+    "noBlockData": "No block-level data for this district.",
+    "noBlockLabel": "No block recorded"
   }
 }

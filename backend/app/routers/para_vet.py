@@ -52,7 +52,7 @@ async def add_field_visit_note(
     escalating) remain veterinarian-only actions, unreachable from this
     router by construction."""
     try:
-        return para_vet_service.add_field_visit_note(report_id, current.user_id, payload.notes)
+        return para_vet_service.add_field_visit_note(report_id, current.user_id, payload)
     except HealthReportError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 

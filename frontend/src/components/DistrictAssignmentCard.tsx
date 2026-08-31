@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { type FormEvent, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { apiClient, ApiError } from '../api/apiClient'
@@ -17,17 +17,23 @@ interface DistrictAssignmentCardProps {
 }
 
 /**
- * Phase 6 (Smart Geographic Routing & Jurisdiction Management): a small,
- * reusable "which districts do you cover / are you responsible for" editor
- * — used on My Profile for both a veterinarian's service areas and an
- * official's jurisdiction, since both are the same underlying shape (see
- * DistrictAssignment in types/index.ts and geo_service.py on the backend).
+ * A small, reusable "which districts do you cover / are you responsible
+ * for" editor — used on My Profile for a veterinarian's/para-vet's service
+ * areas and an official's jurisdiction, since both are the same underlying
+ * shape (see DistrictAssignment in types/index.ts and geo_service.py on the
+ * backend).
  *
- * Deliberately a plain multi-select checkbox list styled with the existing
- * .radio-chip look (see SignupPage's role picker) rather than a new
- * component or a map — this is a lightweight SIH prototype, not a full
- * administrative GIS tool, and every filtering rule on the backend already
- * treats an empty selection as a meaningful, safe "unscoped" state.
+ * FINAL BUG-FIX + REQUIREMENTS CORRECTION PASS (2026, req #8/#16): this used
+ * to preload every district in the system as a giant checkbox list fetched
+ * from `/reference/districts` — exactly the anti-pattern the requirements
+ * forbid ("do not preload all districts"). The backend now automatically
+ * folds the professional's own current district into this list the moment
+ * they save their profile address (geo_service.ensure_own_district_coverage),
+ * additively and without ever removing a manually-added extra district — so
+ * this editor's job is now just to show whatever districts are currently on
+ * file (already including their own) as removable chips, plus a free-text
+ * field to add another one they also cover. No directory of every district,
+ * or of any other user's address, is ever fetched or shown here.
  *
  * title/description/emptyHint are passed in already-translated by the
  * caller (MyProfilePage), since they differ per role; everything else
@@ -42,8 +48,8 @@ export default function DistrictAssignmentCard({
   putPath,
 }: DistrictAssignmentCardProps) {
   const { t } = useTranslation()
-  const [allDistricts, setAllDistricts] = useState<string[]>([])
   const [selected, setSelected] = useState<string[]>([])
+  const [newDistrict, setNewDistrict] = useState('')
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
@@ -54,12 +60,8 @@ export default function DistrictAssignmentCard({
     let cancelled = false
     async function load() {
       try {
-        const [districts, assignment] = await Promise.all([
-          apiClient.get<string[]>('/reference/districts'),
-          apiClient.get<DistrictAssignment>(getPath),
-        ])
+        const assignment = await apiClient.get<DistrictAssignment>(getPath)
         if (cancelled) return
-        setAllDistricts(districts)
         setSelected(assignment.districts)
       } catch {
         if (!cancelled) setLoadError(t('districtAssignment.loadError'))
@@ -73,8 +75,16 @@ export default function DistrictAssignmentCard({
     }
   }, [getPath, t])
 
-  function toggle(district: string) {
-    setSelected((prev) => (prev.includes(district) ? prev.filter((d) => d !== district) : [...prev, district]))
+  function remove(district: string) {
+    setSelected((prev) => prev.filter((d) => d !== district))
+  }
+
+  function handleAdd(e: FormEvent) {
+    e.preventDefault()
+    const trimmed = newDistrict.trim()
+    if (!trimmed) return
+    setSelected((prev) => (prev.some((d) => d.toLowerCase() === trimmed.toLowerCase()) ? prev : [...prev, trimmed]))
+    setNewDistrict('')
   }
 
   async function handleSave() {
@@ -105,24 +115,38 @@ export default function DistrictAssignmentCard({
 
       {!loading && !loadError && (
         <>
-          {allDistricts.length === 0 ? (
-            <p className="section-hint">{t('districtAssignment.noDistricts')}</p>
+          {selected.length === 0 ? (
+            <p className="section-hint">{emptyHint}</p>
           ) : (
             <div className="radio-group" role="group" aria-label={title}>
-              {allDistricts.map((district) => (
-                <label
-                  key={district}
-                  className={`radio-chip${selected.includes(district) ? ' radio-chip-selected' : ''}`}
-                >
-                  <input type="checkbox" checked={selected.includes(district)} onChange={() => toggle(district)} />
+              {selected.map((district) => (
+                <span key={district} className="radio-chip radio-chip-selected">
                   {district}
-                </label>
+                  <button
+                    type="button"
+                    className="link-button"
+                    aria-label={t('districtAssignment.remove', { district })}
+                    onClick={() => remove(district)}
+                  >
+                    ×
+                  </button>
+                </span>
               ))}
             </div>
           )}
-          <p className="section-hint">
-            {selected.length === 0 ? emptyHint : t('districtAssignment.selectedCount', { count: selected.length })}
-          </p>
+
+          <form onSubmit={handleAdd} className="form-row">
+            <label>
+              {t('districtAssignment.addLabel')}
+              <input
+                value={newDistrict}
+                onChange={(e) => setNewDistrict(e.target.value)}
+                placeholder={t('districtAssignment.addPlaceholder')}
+              />
+            </label>
+            <button type="submit">{t('districtAssignment.add')}</button>
+          </form>
+          <p className="section-hint">{t('districtAssignment.addHint')}</p>
 
           {saveError && <Alert variant="error">{saveError}</Alert>}
           {savedMessage && <Alert variant="success">{savedMessage}</Alert>}

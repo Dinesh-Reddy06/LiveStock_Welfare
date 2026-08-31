@@ -52,6 +52,7 @@ const OFFICIAL_NAV_ITEMS: NavItem[] = [
   { to: '/official/alerts', labelKey: 'nav.alerts', icon: 'bell' },
   { to: '/official/escalations', labelKey: 'nav.escalations', icon: 'alertTriangle' },
   { to: '/official/trends', labelKey: 'nav.trends', icon: 'trendingUp' },
+  { to: '/official/geospatial-risk', labelKey: 'nav.geospatialRisk', icon: 'mapPin' },
   { to: '/profile', labelKey: 'nav.profile', icon: 'user' },
 ]
 

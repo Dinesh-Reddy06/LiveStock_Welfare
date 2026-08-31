@@ -20,6 +20,7 @@ RPC function) would be a good follow-up once DB changes are back on the
 table.
 """
 import logging
+from datetime import datetime
 from typing import List, Optional
 
 from app.core.supabase_client import get_supabase_admin
@@ -73,11 +74,22 @@ def submit_health_report(reporter_id: str, payload: HealthReportCreate) -> Healt
     )
     outcome = evaluate_triage(triage_input)
 
+    # FINAL BUG-FIX pass, req #3/#6: the incident location is entered by the
+    # farmer for THIS report, completely independent of their profile
+    # address (never touched here). It resolves to whichever `locations`
+    # row matches this exact address text -- reusing one if two reports
+    # genuinely describe the same real place (required for the Community
+    # Surveillance engine's clustering, and the geospatial risk rollup, to
+    # work at all -- see geo_service.get_or_create_location's module note),
+    # or creating a fresh row otherwise. Never a dropdown of anyone else's
+    # saved address.
+    location_id = geo_service.get_or_create_location(payload.address)
+
     report_row = {
         "reporter_id": reporter_id,
         "animal_id": payload.animal_id,
         "herd_id": payload.herd_id,
-        "location_id": payload.location_id,
+        "location_id": location_id,
         "animal_type": payload.animal_type,
         "affected_count": payload.affected_count,
         "death_count": payload.death_count,
@@ -366,7 +378,19 @@ def request_assistance(report_id: str, farmer_id: str) -> HealthReportDetail:
     return build_report_detail(row, viewer_role="FARMER", viewer_user_id=farmer_id)
 
 
-def add_field_visit_note(report_id: str, para_vet_id: str, notes: str) -> HealthReportDetail:
+def add_field_visit_note(
+    report_id: str,
+    para_vet_id: str,
+    notes: str,
+    *,
+    vaccination_given: bool = False,
+    vaccine_name: Optional[str] = None,
+    vaccination_date=None,
+    vaccination_notes: Optional[str] = None,
+    first_aid_given: bool = False,
+    first_aid_details: Optional[str] = None,
+    first_aid_date=None,
+) -> HealthReportDetail:
     """MAJOR PHASE 1: a para-vet's field observation/follow-up note on a
     case they're authorized to view (see _can_view's PARA_VET branch).
     Recorded as a case_updates row with status FIELD_VISIT — a value
@@ -374,7 +398,18 @@ def add_field_visit_note(report_id: str, para_vet_id: str, notes: str) -> Health
     health_reports.status values) — so this never touches the report's own
     status, only its audit trail. A para-vet cannot claim a case or move it
     to INVESTIGATING/RESOLVED; that stays exclusively a veterinarian action
-    (see vet_case_service.claim_case/update_status)."""
+    (see vet_case_service.claim_case/update_status).
+
+    FINAL BUG-FIX pass, req #12/#13: when a vaccination and/or first-aid
+    intervention was given, a real vaccination_records/treatment_records row
+    is written too (via care_service — the same tables a veterinarian's own
+    care records use), so it appears in the animal/herd's unified health
+    history exactly like any other intervention, with the responsible
+    para-vet, the date, and notes preserved. This is never a diagnosis --
+    only "what was done" is recorded. Nothing is written if the report isn't
+    linked to a specific animal or herd (care records require exactly one of
+    animal_id/herd_id) -- the free-text field-visit note still captures it
+    in that case."""
     row = get_report_row(report_id)
     if row is None or not _can_view(row, "PARA_VET", para_vet_id):
         raise HealthReportError(404, "Health report not found.")
@@ -383,6 +418,47 @@ def add_field_visit_note(report_id: str, para_vet_id: str, notes: str) -> Health
     supabase.table("case_updates").insert(
         {"report_id": report_id, "updated_by": para_vet_id, "status": "FIELD_VISIT", "notes": notes}
     ).execute()
+
+    # Local import to avoid a circular import: care_service imports this
+    # module (to reuse get_report_detail for treatment/report linkage), so
+    # it can't be imported at module level here — same pattern already used
+    # below for diagnostic_service/escalation_service.
+    from app.services import care_service
+    from app.models.care import TreatmentCreate, VaccinationCreate
+
+    animal_id = row.get("animal_id")
+    herd_id = row.get("herd_id")
+    if animal_id or herd_id:
+        if vaccination_given:
+            try:
+                care_service.create_vaccination(
+                    para_vet_id,
+                    VaccinationCreate(
+                        animal_id=animal_id,
+                        herd_id=herd_id,
+                        vaccine_name=vaccine_name or "Vaccination (field visit)",
+                        vaccination_date=vaccination_date or datetime.now().date(),
+                        notes=vaccination_notes or notes,
+                    ),
+                )
+            except Exception:  # noqa: BLE001 - the field-visit note itself must still succeed
+                logger.warning("Failed to record vaccination from field visit for report %s", report_id, exc_info=True)
+        if first_aid_given:
+            try:
+                care_service.create_treatment(
+                    para_vet_id,
+                    "PARA_VET",
+                    TreatmentCreate(
+                        animal_id=animal_id,
+                        herd_id=herd_id,
+                        related_report_id=report_id,
+                        treatment_date=first_aid_date or datetime.now().date(),
+                        treatment_description=first_aid_details or "First aid given (field visit)",
+                        notes=notes,
+                    ),
+                )
+            except Exception:  # noqa: BLE001 - the field-visit note itself must still succeed
+                logger.warning("Failed to record first aid from field visit for report %s", report_id, exc_info=True)
 
     # Req #14: the reporting farmer, and the vet actually handling this case
     # (if any), both count as "meaningful changes/follow-up" recipients —

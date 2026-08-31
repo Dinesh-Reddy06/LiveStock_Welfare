@@ -240,10 +240,14 @@ class SurveillanceEngineTestCase(unittest.TestCase):
     def test_submitting_health_report_triggers_detection_for_its_location(self):
         for i in range(2):
             _seed_report(self.fake, f"pre{i}", LOC_A, days_ago=1, symptom_ids=["s-fever"])
+        # Same exact address text as LOC_A -- get_or_create_location resolves
+        # back to that same row (this is what lets the surveillance engine
+        # detect a cluster across independently-submitted reports; see
+        # geo_service.get_or_create_location's module note).
         payload = HealthReportCreate(
             animal_id=None,
             herd_id=None,
-            location_id=LOC_A,
+            address={"village": "Alpha", "block": "Alpha Block", "district": "Alpha Dt", "state": "AP"},
             animal_type="CATTLE",
             affected_count=4,
             death_count=0,
@@ -263,7 +267,9 @@ class SurveillanceEngineTestCase(unittest.TestCase):
         # Best-effort guarantee: a broken surveillance engine must never
         # block a farmer's report from being saved.
         payload = HealthReportCreate(
-            animal_id=None, herd_id=None, location_id=LOC_A, animal_type="CATTLE",
+            animal_id=None, herd_id=None,
+            address={"village": "Alpha", "block": "Alpha Block", "district": "Alpha Dt", "state": "AP"},
+            animal_type="CATTLE",
             affected_count=1, death_count=0, symptoms_started_at=None,
             condition_trend="STABLE", description="d", symptom_ids=["s-fever"],
         )

@@ -12,7 +12,7 @@ import EnvironmentalContextCard from '../components/EnvironmentalContextCard'
 import Icon from '../components/Icon'
 import MediaGallery from '../components/MediaGallery'
 import UrgencyBadge from '../components/UrgencyBadge'
-import type { HealthReportDetail } from '../types'
+import type { FieldVisitNoteInput, HealthReportDetail } from '../types'
 import { STATUS_BADGE_TONE, statusLabel } from '../utils/caseStatus'
 
 /** A para-veterinary worker's read/support view of a single case (MAJOR
@@ -36,6 +36,17 @@ export default function ParaVetCaseDetailPage() {
   const [submittingNote, setSubmittingNote] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
 
+  // req #12: structured field-visit intervention fields — a real Yes/No
+  // record of what was actually done on this visit, never a free-text
+  // stand-in for a diagnosis (only a vet's own case actions do that).
+  const [vaccinationGiven, setVaccinationGiven] = useState(false)
+  const [vaccineName, setVaccineName] = useState('')
+  const [vaccinationDate, setVaccinationDate] = useState('')
+  const [vaccinationNotes, setVaccinationNotes] = useState('')
+  const [firstAidGiven, setFirstAidGiven] = useState(false)
+  const [firstAidDetails, setFirstAidDetails] = useState('')
+  const [firstAidDate, setFirstAidDate] = useState('')
+
   const load = useCallback(async () => {
     if (!reportId) return
     try {
@@ -57,13 +68,36 @@ export default function ParaVetCaseDetailPage() {
     e.preventDefault()
     if (!reportId || !note.trim()) return
     setActionError(null)
+    if (vaccinationGiven && !vaccineName.trim()) {
+      setActionError(t('paraVetCaseDetail.vaccineNameRequired'))
+      return
+    }
+    if (firstAidGiven && !firstAidDetails.trim()) {
+      setActionError(t('paraVetCaseDetail.firstAidDetailsRequired'))
+      return
+    }
     setSubmittingNote(true)
     try {
-      const updated = await apiClient.post<HealthReportDetail>(`/para-vet/cases/${reportId}/field-visit`, {
+      const payload: FieldVisitNoteInput = {
         notes: note.trim(),
-      })
+        vaccination_given: vaccinationGiven,
+        vaccine_name: vaccinationGiven ? vaccineName.trim() : null,
+        vaccination_date: vaccinationGiven ? vaccinationDate || null : null,
+        vaccination_notes: vaccinationGiven ? vaccinationNotes.trim() || null : null,
+        first_aid_given: firstAidGiven,
+        first_aid_details: firstAidGiven ? firstAidDetails.trim() : null,
+        first_aid_date: firstAidGiven ? firstAidDate || null : null,
+      }
+      const updated = await apiClient.post<HealthReportDetail>(`/para-vet/cases/${reportId}/field-visit`, payload)
       setDetail(updated)
       setNote('')
+      setVaccinationGiven(false)
+      setVaccineName('')
+      setVaccinationDate('')
+      setVaccinationNotes('')
+      setFirstAidGiven(false)
+      setFirstAidDetails('')
+      setFirstAidDate('')
     } catch (err) {
       setActionError(err instanceof ApiError ? String(err.detail ?? err.message) : t('paraVetCaseDetail.saveNoteFailed'))
     } finally {
@@ -170,7 +204,67 @@ export default function ParaVetCaseDetailPage() {
         </h2>
         <p className="section-hint">{t('paraVetCaseDetail.addNoteHint')}</p>
         <form onSubmit={(e) => void handleAddNote(e)} className="form">
-          <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={3} required />
+          <label>
+            {t('paraVetCaseDetail.visitNotesLabel')}
+            <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={3} required />
+          </label>
+
+          <div className="form-section-divider">
+            <label className="checkbox-field">
+              <input
+                type="checkbox"
+                checked={vaccinationGiven}
+                onChange={(e) => setVaccinationGiven(e.target.checked)}
+              />
+              {t('paraVetCaseDetail.vaccinationGiven')}
+            </label>
+            {vaccinationGiven && (
+              <div className="form-row">
+                <label>
+                  {t('paraVetCaseDetail.vaccineNameLabel')}
+                  <input value={vaccineName} onChange={(e) => setVaccineName(e.target.value)} required />
+                </label>
+                <label>
+                  {t('paraVetCaseDetail.vaccinationDateLabel')}
+                  <input type="date" value={vaccinationDate} onChange={(e) => setVaccinationDate(e.target.value)} />
+                </label>
+              </div>
+            )}
+            {vaccinationGiven && (
+              <label>
+                {t('paraVetCaseDetail.vaccinationNotesLabel')}
+                <textarea
+                  value={vaccinationNotes}
+                  onChange={(e) => setVaccinationNotes(e.target.value)}
+                  rows={2}
+                />
+              </label>
+            )}
+          </div>
+
+          <div className="form-section-divider">
+            <label className="checkbox-field">
+              <input
+                type="checkbox"
+                checked={firstAidGiven}
+                onChange={(e) => setFirstAidGiven(e.target.checked)}
+              />
+              {t('paraVetCaseDetail.firstAidGiven')}
+            </label>
+            {firstAidGiven && (
+              <div className="form-row">
+                <label>
+                  {t('paraVetCaseDetail.firstAidDetailsLabel')}
+                  <input value={firstAidDetails} onChange={(e) => setFirstAidDetails(e.target.value)} required />
+                </label>
+                <label>
+                  {t('paraVetCaseDetail.firstAidDateLabel')}
+                  <input type="date" value={firstAidDate} onChange={(e) => setFirstAidDate(e.target.value)} />
+                </label>
+              </div>
+            )}
+          </div>
+
           <div className="form-actions">
             <button type="submit" disabled={submittingNote || !note.trim()}>
               <Icon name="checkCircle" size={16} />

@@ -4,9 +4,10 @@ import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 
 import Alert from '../components/Alert'
+import AddressFields, { emptyAddress, isAddressComplete } from '../components/AddressFields'
 import AuthShell from '../components/AuthShell'
 import { useAuth } from '../context/AuthContext'
-import type { Role } from '../types'
+import type { Address, Role } from '../types'
 import { roleHomePath } from '../utils/roleHome'
 
 // Self-service signup covers all four Requirements Lock roles: farmers (the
@@ -42,6 +43,7 @@ export default function SignupPage() {
   const [fullName, setFullName] = useState('')
   const [phoneNumber, setPhoneNumber] = useState('')
   const [preferredLanguage, setPreferredLanguage] = useState('en')
+  const [address, setAddress] = useState<Address>(emptyAddress())
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
 
@@ -50,6 +52,17 @@ export default function SignupPage() {
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
     setError(null)
+
+    // req #1: phone and own address are mandatory for every role.
+    if (!phoneNumber.trim()) {
+      setError(t('auth.signup.phoneRequired'))
+      return
+    }
+    if (!isAddressComplete(address)) {
+      setError(t('auth.signup.addressRequired'))
+      return
+    }
+
     setSubmitting(true)
     try {
       const { profileReady } = await signUp({
@@ -57,17 +70,18 @@ export default function SignupPage() {
         password,
         fullName,
         role,
-        locationId: null,
+        address,
         preferredLanguage,
-        phoneNumber: phoneNumber.trim() || null,
+        phoneNumber: phoneNumber.trim(),
       })
       if (profileReady) {
         navigate(roleHomePath(role))
       } else {
         // Auth account created, but the profile row failed to save (see
-        // AuthContext.signUp) — carry the originally-chosen role along so
-        // the retry screen doesn't default a vet signup back to FARMER.
-        navigate('/finish-setup', { state: { role, preferredLanguage } })
+        // AuthContext.signUp) — carry the originally-chosen role, phone, and
+        // address along so the retry screen doesn't ask for them again or
+        // default a vet signup back to FARMER.
+        navigate('/finish-setup', { state: { role, preferredLanguage, phoneNumber: phoneNumber.trim(), address } })
       }
     } catch (err) {
       // A real signup failure (e.g. email already registered) — nothing was
@@ -140,8 +154,16 @@ export default function SignupPage() {
             onChange={(e) => setPhoneNumber(e.target.value)}
             placeholder={role === 'FARMER' ? t('auth.signup.phonePlaceholderFarmer') : t('auth.signup.phonePlaceholderOther')}
             autoComplete="tel"
+            required
           />
         </label>
+
+        <h2 className="section-heading" style={{ fontSize: '0.95rem' }}>
+          {t('auth.signup.addressHeading')}
+        </h2>
+        <p className="section-hint">{t('auth.signup.addressHint')}</p>
+        <AddressFields value={address} onChange={setAddress} />
+
         {error && <Alert variant="error">{error}</Alert>}
         <button type="submit" disabled={submitting}>
           {submitting ? t('auth.signup.submitting') : t('auth.signup.submit')}

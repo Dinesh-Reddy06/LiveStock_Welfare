@@ -109,3 +109,56 @@ class TrendsData(BaseModel):
     top_symptoms: List[SymptomCount] = Field(default_factory=list)
     animal_type_distribution: List[AnimalTypeCount] = Field(default_factory=list)
     location_distribution: List[LocationCount] = Field(default_factory=list)
+
+
+# ---------------------------------------------------------------------------
+# FINAL BUG-FIX + REQUIREMENTS CORRECTION PASS (2026), req #17: Geospatial
+# Risk Mapping. `locations.latitude`/`longitude` are not reliably populated
+# in this deployment (see app/services/weather_service.py's own docstring on
+# the same fact) -- per the requirement, that means this deliberately does
+# NOT render a map or invent coordinates. Instead it's a village -> block ->
+# district hierarchy of REAL report/alert activity, ranked by a simple,
+# explainable risk score -- the same "plain numeric cutoffs, one clear
+# reason" style already used by the Triage Engine and weather advisories.
+# This is risk intelligence BY geography (which areas need attention and
+# why), not a decorative visualization.
+# ---------------------------------------------------------------------------
+
+
+class VillageRisk(BaseModel):
+    village: str
+    district: str
+    block: Optional[str] = None
+    report_count: int
+    high_urgent_count: int
+    active_alert_count: int
+    risk_score: float
+
+
+class BlockRisk(BaseModel):
+    block: Optional[str] = None
+    report_count: int
+    high_urgent_count: int
+    active_alert_count: int
+    risk_score: float
+    villages: List[VillageRisk] = Field(default_factory=list)
+
+
+class DistrictRisk(BaseModel):
+    district: str
+    rank: int
+    report_count: int
+    high_urgent_count: int
+    active_alert_count: int
+    risk_score: float
+    blocks: List[BlockRisk] = Field(default_factory=list)
+
+
+class GeospatialRiskData(BaseModel):
+    window_days: int
+    # Always False in this deployment (no reliably-populated coordinates) --
+    # kept explicit rather than silently omitted, so the frontend can show
+    # an honest "table/ranking, not a map" explanation instead of implying a
+    # map was considered and is just temporarily empty.
+    has_coordinates: bool
+    districts: List[DistrictRisk] = Field(default_factory=list)

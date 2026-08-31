@@ -10,8 +10,9 @@ optionally narrowed to the caller's own district via `?district=`.
 from typing import List, Optional
 
 from app.core.supabase_client import get_supabase_admin
-from app.models.facility import FacilityOut
+from app.models.facility import FacilityCreate, FacilityOut
 from app.models.reference import LocationOut
+from app.services import geo_service
 
 
 def _to_facility_out(row: dict, location: Optional[LocationOut]) -> Optional[FacilityOut]:
@@ -44,6 +45,32 @@ def list_facilities(district: Optional[str] = None) -> List[FacilityOut]:
         facilities = [f for f in facilities if f.location.district == district]
     facilities.sort(key=lambda f: (f.location.district, f.facility_type, f.name))
     return facilities
+
+
+def create_facility(payload: FacilityCreate) -> FacilityOut:
+    """FINAL BUG-FIX pass, req #10: lightweight self-service registration of
+    a diagnostic center/lab (or dispensary/hospital/clinic) — its own fresh
+    `locations` row, never matched against or shared with anyone else's
+    address. This is deliberately minimal (no approval workflow, no
+    dedicated dashboard) — a directory entry any professional can add so
+    Vet diagnostics has real, district-appropriate centers to route to
+    instead of preloaded fixtures."""
+    location_id = geo_service.get_or_create_location(payload.address)
+    supabase = get_supabase_admin()
+    row = {
+        "name": payload.name,
+        "facility_type": payload.facility_type,
+        "location_id": location_id,
+        "phone_number": payload.phone_number,
+        "notes": payload.notes,
+    }
+    result = supabase.table("facilities").insert(row).execute()
+    if not result.data:
+        raise RuntimeError("Failed to register facility")
+    facility = get_facility(result.data[0]["id"])
+    if facility is None:
+        raise RuntimeError("Failed to load the newly registered facility")
+    return facility
 
 
 def get_facility(facility_id: str) -> Optional[FacilityOut]:
