@@ -6,9 +6,17 @@ import type { TFunction } from 'i18next'
 import Alert from '../components/Alert'
 import AddressFields, { emptyAddress, isAddressComplete } from '../components/AddressFields'
 import AuthShell from '../components/AuthShell'
+import RoleCoverageFields, {
+  emptyRoleCoverage,
+  isRoleCoverageComplete,
+  type RoleCoverageValue,
+} from '../components/RoleCoverageFields'
+import VerificationDocumentUploader from '../components/VerificationDocumentUploader'
 import { useAuth } from '../context/AuthContext'
-import type { Address, Role } from '../types'
+import type { Address, Profile, Role } from '../types'
 import { roleHomePath } from '../utils/roleHome'
+
+const _PROFESSIONAL_ROLES: Role[] = ['VETERINARIAN', 'PARA_VET', 'OFFICIAL']
 
 // Self-service signup covers all four Requirements Lock roles: farmers (the
 // primary users), veterinarians (needed so the Vet Assistance & Case
@@ -34,7 +42,7 @@ function signupRoles(t: TFunction): { value: Role; label: string; description: s
 }
 
 export default function SignupPage() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { signUp } = useAuth()
   const navigate = useNavigate()
   const [role, setRole] = useState<Role>('FARMER')
@@ -44,8 +52,17 @@ export default function SignupPage() {
   const [phoneNumber, setPhoneNumber] = useState('')
   const [preferredLanguage, setPreferredLanguage] = useState('en')
   const [address, setAddress] = useState<Address>(emptyAddress())
+  // PHASE 1 (items 7/9/10): role-specific registration fields — only
+  // rendered/required for VETERINARIAN/PARA_VET/OFFICIAL (see
+  // RoleCoverageFields), collected once and never editable again.
+  const [coverage, setCoverage] = useState<RoleCoverageValue>(emptyRoleCoverage())
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+  // PHASE 2 (2026), items 1/2/3: once the auth identity + PENDING profile
+  // exist for a professional role, this page's second step collects their
+  // verification documents before sending them on to the pending-status
+  // page — there's no dashboard for a PENDING account to land on instead.
+  const [createdProfile, setCreatedProfile] = useState<Profile | null>(null)
 
   const signupRoleOptions = signupRoles(t)
 
@@ -62,10 +79,16 @@ export default function SignupPage() {
       setError(t('auth.signup.addressRequired'))
       return
     }
+    if (!isRoleCoverageComplete(role, coverage)) {
+      setError(
+        role === 'OFFICIAL' ? t('auth.signup.jurisdictionRequired') : t('auth.signup.coverageRequired'),
+      )
+      return
+    }
 
     setSubmitting(true)
     try {
-      const { profileReady } = await signUp({
+      const { profileReady, profile } = await signUp({
         email,
         password,
         fullName,
@@ -73,15 +96,26 @@ export default function SignupPage() {
         address,
         preferredLanguage,
         phoneNumber: phoneNumber.trim(),
+        primaryDistrict: coverage.primaryDistrict.trim() || undefined,
+        serviceAreas: coverage.serviceAreas.map((a) => a.trim()).filter(Boolean),
+        department: coverage.department.trim() || undefined,
+        designation: coverage.designation.trim() || undefined,
+        professionalIdNumber: coverage.professionalIdNumber.trim() || undefined,
       })
-      if (profileReady) {
+      if (profileReady && profile && _PROFESSIONAL_ROLES.includes(role)) {
+        // PENDING accounts have no dashboard to go to — collect their
+        // verification documents right here instead of navigating away.
+        setCreatedProfile(profile)
+      } else if (profileReady) {
         navigate(roleHomePath(role))
       } else {
         // Auth account created, but the profile row failed to save (see
-        // AuthContext.signUp) — carry the originally-chosen role, phone, and
-        // address along so the retry screen doesn't ask for them again or
-        // default a vet signup back to FARMER.
-        navigate('/finish-setup', { state: { role, preferredLanguage, phoneNumber: phoneNumber.trim(), address } })
+        // AuthContext.signUp) — carry the originally-chosen role, phone,
+        // address and coverage along so the retry screen doesn't ask for
+        // them again or default a vet signup back to FARMER.
+        navigate('/finish-setup', {
+          state: { role, preferredLanguage, phoneNumber: phoneNumber.trim(), address, coverage },
+        })
       }
     } catch (err) {
       // A real signup failure (e.g. email already registered) — nothing was
@@ -90,6 +124,17 @@ export default function SignupPage() {
     } finally {
       setSubmitting(false)
     }
+  }
+
+  if (createdProfile) {
+    return (
+      <AuthShell title={t('auth.signup.documentsTitle')} subtitle={t('auth.signup.documentsSubtitle')}>
+        <VerificationDocumentUploader />
+        <button type="button" onClick={() => navigate('/account-status')} style={{ marginTop: '1rem' }}>
+          {t('auth.signup.documentsContinue')}
+        </button>
+      </AuthShell>
+    )
   }
 
   return (
@@ -140,7 +185,25 @@ export default function SignupPage() {
         </label>
         <label>
           {t('auth.signup.preferredLanguage')}
-          <select value={preferredLanguage} onChange={(e) => setPreferredLanguage(e.target.value)}>
+          <select
+            value={preferredLanguage}
+            onChange={(e) => {
+              // FINAL REMAINING FIXES pass (issue #4): selecting a language
+              // here used to only set local state carried along to the
+              // signup payload (saved as the account's future preference) —
+              // it never told i18next to actually switch the UI, so a
+              // Telugu/Hindi speaker filling in this form kept seeing
+              // English until AFTER their account existed. Calling
+              // i18n.changeLanguage() here is the same call
+              // components/LanguageSwitcher.tsx makes elsewhere in the app,
+              // so this is a re-render (react-i18next re-runs every t()),
+              // never a remount -- every field already typed above, and any
+              // uploaded document further down this flow, is untouched.
+              const next = e.target.value
+              setPreferredLanguage(next)
+              void i18n.changeLanguage(next)
+            }}
+          >
             <option value="en">English</option>
             <option value="te">తెలుగు (Telugu)</option>
             <option value="hi">हिन्दी (Hindi)</option>
@@ -163,6 +226,8 @@ export default function SignupPage() {
         </h2>
         <p className="section-hint">{t('auth.signup.addressHint')}</p>
         <AddressFields value={address} onChange={setAddress} />
+
+        <RoleCoverageFields role={role} value={coverage} onChange={setCoverage} />
 
         {error && <Alert variant="error">{error}</Alert>}
         <button type="submit" disabled={submitting}>

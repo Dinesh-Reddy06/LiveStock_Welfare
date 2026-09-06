@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 
 import { apiClient } from '../api/apiClient'
@@ -10,7 +9,8 @@ import EmptyState from '../components/EmptyState'
 import Icon from '../components/Icon'
 import PageHeader from '../components/PageHeader'
 import StatCard from '../components/StatCard'
-import type { AlertListItem, CaseEscalationListItem, DashboardSummary, DistrictAssignment } from '../types'
+import { useAuth } from '../context/AuthContext'
+import type { AlertListItem, CaseEscalationListItem, DashboardSummary } from '../types'
 
 /**
  * Official/Public Health landing page: community-level summary counts plus
@@ -20,42 +20,49 @@ import type { AlertListItem, CaseEscalationListItem, DashboardSummary, DistrictA
  */
 export default function OfficialDashboardPage() {
   const { t } = useTranslation()
+  const { profile } = useAuth()
   const [summary, setSummary] = useState<DashboardSummary | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [refreshing, setRefreshing] = useState(false)
   const [refreshError, setRefreshError] = useState<string | null>(null)
-  // Phase 6: shown so it's clear at a glance whether this dashboard is
-  // scoped to specific districts or (an empty list) showing every
-  // district — null while still loading.
-  const [myDistricts, setMyDistricts] = useState<string[] | null>(null)
   // Section G: open case escalations, fetched separately from the main
   // summary (that endpoint predates escalations and isn't worth widening
   // just for a count) — best-effort, stays null (card hidden) on failure.
   const [openEscalationCount, setOpenEscalationCount] = useState<number | null>(null)
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (cancelled?: () => boolean) => {
     setError(null)
     try {
       const data = await apiClient.get<DashboardSummary>('/official/dashboard')
+      if (cancelled?.()) return
       setSummary(data)
     } catch {
+      if (cancelled?.()) return
       setError(t('officialDashboard.loadError'))
     } finally {
-      setLoading(false)
+      if (!cancelled?.()) setLoading(false)
     }
   }, [t])
 
   useEffect(() => {
-    void load()
-    apiClient
-      .get<DistrictAssignment>('/official/jurisdictions')
-      .then((assignment) => setMyDistricts(assignment.districts))
-      .catch(() => setMyDistricts(null))
+    // PHASE 1 fix (item 2, "missing loading cleanup"): guard the remaining
+    // independent fetch against a late response after unmount/navigation.
+    // (Jurisdiction is registered once at signup and read from `profile`
+    // directly now — no separate fetch needed for it, per item 3.)
+    let cancelled = false
+    void load(() => cancelled)
     apiClient
       .get<CaseEscalationListItem[]>('/official/escalations?status=OPEN')
-      .then((list) => setOpenEscalationCount(list.length))
-      .catch(() => setOpenEscalationCount(null))
+      .then((list) => {
+        if (!cancelled) setOpenEscalationCount(list.length)
+      })
+      .catch(() => {
+        if (!cancelled) setOpenEscalationCount(null)
+      })
+    return () => {
+      cancelled = true
+    }
   }, [load])
 
   async function handleRefreshAlerts() {
@@ -84,14 +91,14 @@ export default function OfficialDashboardPage() {
         </button>
       </PageHeader>
 
-      {myDistricts && (
-        <p className="section-hint">
-          {myDistricts.length === 0
-            ? t('officialDashboard.showingEveryDistrict')
-            : t('officialDashboard.showingDistricts', { districts: myDistricts.join(', ') })}{' '}
-          <Link to="/profile">{t('officialDashboard.editJurisdiction')}</Link>
-        </p>
-      )}
+      {/* PHASE 1 (items 3/10): a single jurisdiction district, registered
+          once at signup, shown read-only from `profile` — no fetch, no edit
+          link. */}
+      <p className="section-hint">
+        {profile?.primary_district
+          ? t('officialDashboard.showingDistrict', { district: profile.primary_district })
+          : t('officialDashboard.showingEveryDistrict')}
+      </p>
 
       {loading && <p className="loading-text">{t('common.loading')}</p>}
       {error && <Alert variant="error">{error}</Alert>}

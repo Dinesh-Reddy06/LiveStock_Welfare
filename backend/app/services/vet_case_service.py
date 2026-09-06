@@ -9,17 +9,20 @@ schema change this phase required was the nullable `assigned_vet_id` column
 on `health_reports`, used to implement "claim a case" as a simple
 compare-and-set: claiming only succeeds while the case is still unclaimed.
 
-PHASE 6 (Smart Geographic Routing): the unclaimed queue is now filtered to a
-vet's assigned service-area districts (see geo_service.py). Two fallbacks
-keep this simple and safe rather than ever silently hiding a case:
-  - A vet with no configured districts is "unscoped" and sees every
-    unclaimed case, exactly as before this phase — so an existing vet who
-    hasn't set up their service area yet is never locked out.
-  - A case in a district that NO vet (system-wide) currently covers stays
-    visible to every vet, scoped or not — otherwise it could get stuck with
-    nobody able to see or claim it.
+PHASE 6 (Smart Geographic Routing) / PHASE 1 2026 (location priority): the
+unclaimed queue is scoped and ranked by a vet's registered coverage — one
+primary district plus up to 5 service-area villages, set once at signup
+(see geo_service.register_vet_coverage/.location_priority). Three tiers:
+  - Exact service-area village match -> highest priority (tier 2).
+  - Same district, not an exact village match -> visible, lower priority
+    (tier 1) — also the tier used for a vet with no registered district at
+    all ("unscoped", sees everything, unchanged compatibility fallback) and
+    for a district NO vet system-wide currently covers (never left stuck
+    with nobody able to see/claim it).
+  - Outside the vet's declared district, and some other vet does cover that
+    district -> excluded from this vet's normal queue entirely.
 A vet's own already-claimed cases are always visible regardless of
-district — claiming already happened under the rules in force at the time.
+location — claiming already happened under the rules in force at the time.
 
 Req #14: claiming a case and updating its status both notify the reporting
 farmer (best-effort, non-blocking — same pattern as
@@ -46,19 +49,29 @@ class VetCaseError(Exception):
         super().__init__(detail)
 
 
-def _to_list_item(row: dict, vet_id: str) -> VetCaseListItem:
-    reporter = profile_service.get_profile(row["reporter_id"])
-    location_row = (
-        get_supabase_admin()
-        .table("locations")
-        .select("*")
-        .eq("id", row["location_id"])
-        .maybe_single()
-        .execute()
-    )
+def _reporter_names(reporter_ids: List[str]) -> Dict[str, str]:
+    """Batched replacement for calling profile_service.get_profile() once
+    per row (PHASE 1 fix, item 2: this was a real N+1 -- one extra query per
+    case in the queue). A single `.in_()` lookup covers the whole list."""
+    ids = list({rid for rid in reporter_ids if rid})
+    if not ids:
+        return {}
+    rows = get_supabase_admin().table("profiles").select("id,full_name").in_("id", ids).execute().data or []
+    return {row["id"]: row["full_name"] for row in rows}
+
+
+def _locations_map(location_ids: List[str]) -> Dict[str, LocationOut]:
+    ids = list({lid for lid in location_ids if lid})
+    if not ids:
+        return {}
+    rows = get_supabase_admin().table("locations").select("*").in_("id", ids).execute().data or []
+    return {row["id"]: LocationOut(**row) for row in rows}
+
+
+def _to_list_item(row: dict, vet_id: str, reporter_names: Dict[str, str], locations: Dict[str, LocationOut]) -> VetCaseListItem:
     return VetCaseListItem(
         id=row["id"],
-        reporter_full_name=reporter.full_name if reporter else "Unknown",
+        reporter_full_name=reporter_names.get(row["reporter_id"], "Unknown"),
         animal_type=row["animal_type"],
         affected_count=row["affected_count"],
         death_count=row["death_count"],
@@ -66,49 +79,26 @@ def _to_list_item(row: dict, vet_id: str) -> VetCaseListItem:
         risk_score=float(row["risk_score"] or 0),
         status=row["status"],
         assigned_to_me=row.get("assigned_vet_id") == vet_id,
-        location=LocationOut(**location_row.data) if location_row and location_row.data else None,
+        location=locations.get(row["location_id"]),
         created_at=row["created_at"],
     )
 
 
-def _district_map(location_ids: List[str]) -> Dict[str, str]:
-    location_ids = list({lid for lid in location_ids if lid})
-    if not location_ids:
-        return {}
-    rows = (
-        get_supabase_admin()
-        .table("locations")
-        .select("id,district")
-        .in_("id", location_ids)
-        .execute()
-        .data
-        or []
-    )
-    return {row["id"]: row["district"] for row in rows}
-
-
-def _filter_to_vets_districts(unclaimed_rows: List[dict], vet_id: str) -> List[dict]:
-    """Applies the district scoping + fallback rules described in this
-    module's docstring to the unclaimed pool. Never touches "mine" rows —
-    those are combined back in by the caller unfiltered."""
-    vet_districts = set(geo_service.get_vet_districts(vet_id))
-    if not vet_districts:
-        return unclaimed_rows  # unscoped vet -> no restriction (compatibility fallback)
-
-    covered = geo_service.districts_covered_by_any_vet()
-    districts = _district_map([row["location_id"] for row in unclaimed_rows])
-    return [
-        row
-        for row in unclaimed_rows
-        if districts.get(row["location_id"]) in vet_districts or districts.get(row["location_id"]) not in covered
-    ]
-
-
 def list_cases(vet_id: str) -> List[VetCaseListItem]:
-    """A vet's queue = unclaimed requests within their service-area
-    districts (see _filter_to_vets_districts), plus every case they've
+    """A vet's queue = unclaimed requests within (or reachable by the
+    fallback rules for) their registered coverage, plus every case they've
     claimed themselves (any status, so their resolved history stays
-    visible, regardless of district)."""
+    visible, regardless of location).
+
+    PHASE 1 (item 8, case filtering/priority): coverage is no longer a flat
+    set of districts a vet can freely edit -- it's the district + up to 5
+    service-area villages they registered once at signup (see
+    geo_service.register_vet_coverage / .location_priority). Each unclaimed
+    case gets a location-priority tier (2 = exact service-area village, 1 =
+    same district or an uncovered/unscoped fallback, excluded entirely if
+    outside the vet's district and someone else does cover it); the final
+    list is sorted by that tier, then triage severity, then creation time —
+    never by exact village matching alone."""
     supabase = get_supabase_admin()
 
     unclaimed = (
@@ -120,11 +110,38 @@ def list_cases(vet_id: str) -> List[VetCaseListItem]:
     )
     mine = supabase.table("health_reports").select("*").eq("assigned_vet_id", vet_id).execute()
 
-    unclaimed_rows = _filter_to_vets_districts(list(unclaimed.data or []), vet_id)
-    rows = unclaimed_rows + list(mine.data or [])
-    items = [_to_list_item(row, vet_id) for row in rows]
-    items.sort(key=lambda item: (-_SEVERITY_RANK.get(item.triage_level, 0), item.created_at))
-    return items
+    unclaimed_rows = list(unclaimed.data or [])
+    mine_rows = list(mine.data or [])
+    locations = _locations_map([row["location_id"] for row in unclaimed_rows + mine_rows])
+
+    primary_district = geo_service.get_primary_district("VETERINARIAN", vet_id)
+    service_villages = geo_service.get_service_area_villages(vet_id)
+    covered_districts = geo_service.districts_covered_by_any_vet()
+
+    def _priority(row: dict) -> "int | None":
+        loc = locations.get(row["location_id"])
+        return geo_service.location_priority(
+            primary_district,
+            service_villages,
+            covered_districts,
+            loc.district if loc else None,
+            loc.village if loc else None,
+        )
+
+    rows_with_priority = [(row, p) for row in unclaimed_rows if (p := _priority(row)) is not None]
+    # A vet's own claimed cases are always visible regardless of location —
+    # claiming already happened under the rules in force at the time. Give
+    # them a priority purely for sort placement (never excluded).
+    rows_with_priority += [(row, _priority(row) or 1) for row in mine_rows]
+
+    reporter_names = _reporter_names([row["reporter_id"] for row, _ in rows_with_priority])
+    items_with_priority = [
+        (_to_list_item(row, vet_id, reporter_names, locations), priority) for row, priority in rows_with_priority
+    ]
+    items_with_priority.sort(
+        key=lambda pair: (-pair[1], -_SEVERITY_RANK.get(pair[0].triage_level, 0), pair[0].created_at)
+    )
+    return [item for item, _ in items_with_priority]
 
 
 def claim_case(report_id: str, vet_id: str) -> HealthReportDetail:
@@ -163,6 +180,10 @@ def claim_case(report_id: str, vet_id: str) -> HealthReportDetail:
             "A veterinarian is reviewing your report",
             "A veterinarian has started reviewing your health report and may follow up with next steps.",
             related_report_id=report_id,
+            # FINAL REMAINING FIXES pass (issue #3): no dynamic content in
+            # this one, so a plain key with no params.
+            title_key="notifications.messages.vetReviewing.title",
+            message_key="notifications.messages.vetReviewing.message",
         )
     except Exception:  # noqa: BLE001 - notifications are best-effort, see module docstring
         logger.warning("Failed to notify farmer of case claim for report %s", report_id, exc_info=True)
@@ -190,17 +211,41 @@ def update_status(report_id: str, vet_id: str, payload: CaseStatusUpdate) -> Hea
     ).execute()
 
     try:
+        # FINAL REMAINING FIXES pass (issue #3): `payload.status` is one of
+        # this project's own fixed status codes (never free text a person
+        # typed), so it's safe to hand to the frontend as an interpolation
+        # param -- same as every other status code already rendered via the
+        # existing `status.*` translation keys elsewhere in the app.
         if payload.status == "RESOLVED":
             title, message = (
                 "Your case has been resolved",
                 "The veterinarian handling your report has marked it resolved.",
+            )
+            title_key, message_key, params = (
+                "notifications.messages.caseResolved.title",
+                "notifications.messages.caseResolved.message",
+                None,
             )
         else:
             title, message = (
                 "Update on your report",
                 f"Your report's status was updated to {payload.status}.",
             )
-        notification_service.create(row["reporter_id"], "CASE_UPDATE", title, message, related_report_id=report_id)
+            title_key, message_key, params = (
+                "notifications.messages.caseStatusUpdated.title",
+                "notifications.messages.caseStatusUpdated.message",
+                {"status": payload.status},
+            )
+        notification_service.create(
+            row["reporter_id"],
+            "CASE_UPDATE",
+            title,
+            message,
+            related_report_id=report_id,
+            title_key=title_key,
+            message_key=message_key,
+            params=params,
+        )
     except Exception:  # noqa: BLE001 - notifications are best-effort, see module docstring
         logger.warning("Failed to notify farmer of status update for report %s", report_id, exc_info=True)
 

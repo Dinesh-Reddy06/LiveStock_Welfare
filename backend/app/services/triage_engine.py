@@ -91,13 +91,31 @@ def evaluate_triage(data: TriageInput) -> TriageOutcome:
         reasons.append(f"{data.affected_count} animals affected.")
 
     # Rule 4: symptom severity, from the standardized symptoms reference table.
+    #
+    # POST-TEST BUG REPORT fix (issue #3): the real `symptoms` reference data
+    # has severity_weight values like DIARRHEA=6, VOMITING=6, SKIN_LESIONS=6,
+    # LAMENESS=5, SWELLING=5, COUGHING=5 -- eight of the seventeen configured
+    # symptoms (roughly half) sat at or above the old ">= 5 => HIGH" cutoff,
+    # so a single, ordinary report of one common symptom in one animal (e.g.
+    # one diarrhea case, no deaths, no other symptoms) was classified HIGH on
+    # its own. That contradicts this engine's own guidance text (HIGH means
+    # "multiple animals or serious symptoms"), and it's what fed the
+    # farmer-facing "pattern"/urgent messaging and the Official dashboard's
+    # High/Urgent count for a single mild case. Genuinely severe symptoms
+    # (PARALYSIS=10, DIFFICULTY_BREATHING=9, ABNORMAL_BEHAVIOR=8) still reach
+    # URGENT on their own -- that threshold is unchanged. The HIGH/MEDIUM
+    # cutoffs are raised so a single moderate symptom (5-6) lands at MEDIUM
+    # ("monitor closely / consider contacting a vet"), matching that
+    # guidance's own wording -- it can still reach HIGH via Rule 5 below
+    # (several symptoms together) or in combination with affected_count/
+    # mortality, which is the intended "compounding" behavior.
     if max_severity >= 8:
         level = _bump(level, URGENT)
         reasons.append("At least one reported symptom is marked as very high severity.")
-    elif max_severity >= 5:
+    elif max_severity >= 7:
         level = _bump(level, HIGH)
         reasons.append("At least one reported symptom is marked as high severity.")
-    elif max_severity >= 3:
+    elif max_severity >= 4:
         level = _bump(level, MEDIUM)
         reasons.append("Reported symptoms include moderate-severity signs.")
 

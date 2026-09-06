@@ -133,6 +133,9 @@ def update_referral_status(
                 "Diagnostic result available",
                 "A result is available for a diagnostic referral you requested.",
                 related_report_id=report_id,
+                # FINAL REMAINING FIXES pass (issue #3): no dynamic content.
+                title_key="notifications.messages.diagnosticResultAvailable.title",
+                message_key="notifications.messages.diagnosticResultAvailable.message",
             )
         except Exception:  # noqa: BLE001 - notifications are best-effort, see notification_service docstring
             logger.warning("Failed to notify vet of diagnostic result for referral %s", referral_id, exc_info=True)

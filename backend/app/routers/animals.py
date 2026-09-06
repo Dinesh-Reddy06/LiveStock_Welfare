@@ -16,21 +16,21 @@ _OWNER_ROLE = ("FARMER",)
 
 
 @router.get("", response_model=list[AnimalOut])
-async def list_my_animals(
+def list_my_animals(
     current: AuthenticatedUser = Depends(require_role(*_OWNER_ROLE)),
 ) -> list[AnimalOut]:
     return animal_service.list_animals(current.user_id)
 
 
 @router.post("", response_model=AnimalOut, status_code=status.HTTP_201_CREATED)
-async def create_animal(
+def create_animal(
     payload: AnimalCreate, current: AuthenticatedUser = Depends(require_role(*_OWNER_ROLE))
 ) -> AnimalOut:
     return animal_service.create_animal(current.user_id, payload)
 
 
 @router.get("/{animal_id}", response_model=AnimalOut)
-async def get_animal(
+def get_animal(
     animal_id: str, current: AuthenticatedUser = Depends(require_role(*_OWNER_ROLE))
 ) -> AnimalOut:
     try:
@@ -40,7 +40,7 @@ async def get_animal(
 
 
 @router.put("/{animal_id}", response_model=AnimalOut)
-async def update_animal(
+def update_animal(
     animal_id: str,
     payload: AnimalUpdate,
     current: AuthenticatedUser = Depends(require_role(*_OWNER_ROLE)),
@@ -52,7 +52,7 @@ async def update_animal(
 
 
 @router.delete("/{animal_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_animal(
+def delete_animal(
     animal_id: str, current: AuthenticatedUser = Depends(require_role(*_OWNER_ROLE))
 ) -> None:
     try:

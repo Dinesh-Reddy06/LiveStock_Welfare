@@ -10,7 +10,7 @@ router = APIRouter(prefix="/reference", tags=["reference"])
 
 
 @router.get("/symptoms", response_model=List[SymptomOut])
-async def get_symptoms(_current=Depends(get_current_user)) -> List[SymptomOut]:
+def get_symptoms(_current=Depends(get_current_user)) -> List[SymptomOut]:
     return reference_service.list_symptoms()
 
 

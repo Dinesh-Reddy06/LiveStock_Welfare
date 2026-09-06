@@ -174,15 +174,22 @@ class FieldVisitNoteCreate(BaseModel):
     trail. See app/services/health_report_service.py:add_field_visit_note.
 
     FINAL BUG-FIX pass, req #12/#13: alongside the free-text note, a field
-    visit can now record two structured interventions -- a vaccination
-    given, and/or first-aid given -- each a plain Yes/No plus the supporting
-    details a real vaccination_records/treatment_records row already has
-    (see app/models/care.py). This is deliberately NOT a diagnosis: no
-    symptom/condition assessment field is added here, only "what was done".
-    When either flag is set, health_report_service.add_field_visit_note
-    writes a real vaccination_records/treatment_records row (via
-    care_service) so it shows up in the animal/herd's health history exactly
-    like a vet-recorded one would -- never a second, shadow record."""
+    visit can now record structured interventions -- a vaccination given,
+    first-aid/bandaging-dressing given, and/or another treatment/
+    intervention -- each a plain Yes/No plus the supporting details a real
+    vaccination_records/treatment_records row already has (see
+    app/models/care.py). This is deliberately NOT a diagnosis: no symptom/
+    condition assessment field is added here, only "what was done". When
+    any flag is set, health_report_service.add_field_visit_note writes a
+    real vaccination_records/treatment_records row (via care_service) so it
+    shows up in the animal/herd's health history exactly like a
+    vet-recorded one would -- never a second, shadow record.
+
+    PHASE 1 (item 9): added `other_treatment_given` as a third structured
+    category alongside vaccination/first-aid ("bandaging/dressing"), so a
+    field visit can record vaccination, bandaging/dressing, and any other
+    treatment/intervention as three independent, equally-structured Yes/No
+    entries -- not folded into the free-text notes."""
 
     notes: str = Field(min_length=1, max_length=1000)
 
@@ -191,9 +198,19 @@ class FieldVisitNoteCreate(BaseModel):
     vaccination_date: Optional[date] = None
     vaccination_notes: Optional[str] = Field(default=None, max_length=1000)
 
+    # "Bandaging / dressing" in the UI -- the existing first-aid fields
+    # already cover this category; kept under their original name so
+    # nothing that already reads/writes `first_aid_*` needs to change.
     first_aid_given: bool = False
     first_aid_details: Optional[str] = Field(default=None, max_length=1000)
     first_aid_date: Optional[date] = None
+
+    # PHASE 1 (item 9): "other treatment/intervention" -- anything that
+    # isn't a vaccination or bandaging/dressing (e.g. administering an
+    # anti-parasitic, fluids, a supportive injection).
+    other_treatment_given: bool = False
+    other_treatment_details: Optional[str] = Field(default=None, max_length=1000)
+    other_treatment_date: Optional[date] = None
 
     @model_validator(mode="after")
     def _check_intervention_details(self) -> "FieldVisitNoteCreate":
@@ -201,4 +218,6 @@ class FieldVisitNoteCreate(BaseModel):
             raise ValueError("vaccine_name is required when vaccination_given is true.")
         if self.first_aid_given and not (self.first_aid_details and self.first_aid_details.strip()):
             raise ValueError("first_aid_details is required when first_aid_given is true.")
+        if self.other_treatment_given and not (self.other_treatment_details and self.other_treatment_details.strip()):
+            raise ValueError("other_treatment_details is required when other_treatment_given is true.")
         return self

@@ -7,12 +7,19 @@ Covers:
      (This function is no longer used to populate any user-facing dropdown —
      see FINAL BUG-FIX pass req #2/#19 — but it's kept as a thin, honest
      reference-data read and is still covered here.)
-  2. `profile_service.update_profile()` must correctly persist a caller's own
-     free-text address on their profile row, updating their OWN dedicated
-     `locations` row in place, and that change must never touch any existing
-     `health_reports` row's own `location_id` (Requirements Lock V2 section
-     3: a profile's saved address is only a default, never a rewrite of
-     report history) — nor any other farmer's profile/animal/herd address.
+  2. `profile_service.create_profile()` must correctly persist a caller's own
+     free-text address on their profile row (their OWN dedicated `locations`
+     row, reusing an existing exact-match row rather than duplicating one --
+     the same get-or-create behaviour used for animals/herds/reports).
+  3. PHASE 1 (item 3, "prototype location rule"): that registered address is
+     captured exactly ONCE at signup and is DISPLAY-ONLY from then on --
+     `ProfileUpdate` has no address field at all any more (see its
+     docstring), so `profile_service.update_profile()` can never change a
+     caller's registered address, and (unchanged from before Phase 1) never
+     touches any existing `health_reports` row's own `location_id`
+     (Requirements Lock V2 section 3: a profile's saved address is only a
+     default, never a rewrite of report history) — nor any other farmer's
+     profile/animal/herd address.
 
 Exercised against the in-memory FakeSupabase client, for the same reason as
 every other service-layer test in this directory: the real `supabase`/
@@ -28,7 +35,7 @@ sys.path.insert(0, "/tmp/pystubs")  # stub `supabase` package for import-only
 
 from tests.fake_supabase import FakeSupabase  # noqa: E402
 
-from app.models.profile import ProfileUpdate  # noqa: E402
+from app.models.profile import ProfileCreate, ProfileUpdate  # noqa: E402
 from app.services import geo_service, profile_service, reference_service  # noqa: E402
 
 _MODULES_USING_SUPABASE_ADMIN = [geo_service, profile_service, reference_service]
@@ -89,49 +96,43 @@ class ProfileAddressPersistenceTestCase(unittest.TestCase):
               "preferred_language": "en", "location_id": "loc-1", "phone_number": "9876543210"}],
         )
 
-    def test_updating_address_persists_on_the_profile_row(self):
-        updated = profile_service.update_profile(
-            "farmer-1",
-            ProfileUpdate(full_name="Asha Devi", preferred_language="en", phone_number="9876543210", address=_ADDRESS_B),
-        )
-        self.assertEqual(updated.address.village, "Ongole")
-
-        # Simulates "after refresh or re-login" — a fresh read of the row,
-        # not the value handed back by the update call itself.
+    def test_registering_address_at_signup_persists_on_the_profile_row(self):
+        # PHASE 1: a registered address is now set via ProfileCreate (see
+        # test_new_profile_gets_its_own_dedicated_location_row below for the
+        # get-or-create/dedup behaviour) -- this checks that it reads back
+        # correctly, including "after refresh or re-login" (a fresh
+        # `get_profile` read, not a value cached from the create call).
         refetched = profile_service.get_profile("farmer-1")
-        self.assertEqual(refetched.address.village, "Ongole")
-        self.assertEqual(refetched.address.district, "Prakasam")
+        self.assertEqual(refetched.address.village, "Kandukur")
+        self.assertEqual(refetched.address.district, "Nellore")
 
-    def test_updating_address_to_one_already_on_file_reuses_that_row(self):
-        # req #2: saving an address that exactly matches an existing
-        # `locations` row (loc-2, seeded below) re-points the profile at
-        # that row rather than creating a duplicate — the same
-        # get-or-create behaviour used for animals/herds/reports.
-        self.fake.seed("locations", [{"id": "loc-2", **_ADDRESS_B}])
+    def test_updating_profile_never_changes_the_registered_address(self):
+        # PHASE 1 (item 3, "prototype location rule"): ProfileUpdate has no
+        # address field at all any more -- there is no payload shape that
+        # could change a caller's registered address after signup. Even a
+        # full name/phone/language update must leave it exactly as
+        # registered.
         profile_service.update_profile(
             "farmer-1",
-            ProfileUpdate(full_name="Asha Devi", preferred_language="en", phone_number="9876543210", address=_ADDRESS_B),
+            ProfileUpdate(full_name="Asha Devi M.", preferred_language="hi", phone_number="9876543210"),
         )
         refetched = profile_service.get_profile("farmer-1")
-        self.assertEqual(refetched.location_id, "loc-2")
+        self.assertEqual(refetched.address.village, "Kandukur")
+        self.assertEqual(refetched.address.district, "Nellore")
+        self.assertEqual(refetched.location_id, "loc-1")
 
-    def test_updating_address_never_mutates_the_previous_location_row(self):
-        # The profile's old row (loc-1) must be left exactly as it was —
-        # never rewritten — since something else could in principle still
-        # be pointing at it.
-        profile_service.update_profile(
-            "farmer-1",
-            ProfileUpdate(full_name="Asha Devi", preferred_language="en", phone_number="9876543210", address=_ADDRESS_B),
-        )
+        # The registered location row itself is untouched too.
         loc_1_row = next(l for l in self.fake.tables["locations"] if l["id"] == "loc-1")
         self.assertEqual(loc_1_row["village"], "Kandukur")
         self.assertEqual(loc_1_row["district"], "Nellore")
 
-    def test_changing_profile_address_never_touches_existing_report_locations(self):
+    def test_updating_profile_never_touches_existing_report_locations(self):
         # A report filed against its OWN, separate location row (a real
         # report never shares a location_id with a profile — see
         # health_report_service.submit_health_report, which always creates a
-        # fresh row for the incident address).
+        # fresh row for the incident address). Unchanged from before Phase 1
+        # (Requirements Lock V2 section 3), just no longer exercised via an
+        # address update, since that payload shape no longer exists.
         self.fake.seed("locations", [{"id": "loc-report", **_ADDRESS_A}])
         self.fake.seed(
             "health_reports",
@@ -142,19 +143,17 @@ class ProfileAddressPersistenceTestCase(unittest.TestCase):
 
         profile_service.update_profile(
             "farmer-1",
-            ProfileUpdate(full_name="Asha Devi", preferred_language="en", phone_number="9876543210", address=_ADDRESS_B),
+            ProfileUpdate(full_name="Asha Devi", preferred_language="en", phone_number="9876543210"),
         )
 
         # The report's own location_id (and the row it points at) are
-        # completely unaffected by the profile address change.
+        # completely unaffected by the profile update.
         report_row = next(r for r in self.fake.tables["health_reports"] if r["id"] == "r1")
         self.assertEqual(report_row["location_id"], "loc-report")
         report_location_row = next(l for l in self.fake.tables["locations"] if l["id"] == "loc-report")
         self.assertEqual(report_location_row["village"], "Kandukur")
 
     def test_new_profile_gets_its_own_dedicated_location_row(self):
-        from app.models.profile import ProfileCreate
-
         created = profile_service.create_profile(
             "farmer-2",
             ProfileCreate(full_name="Ravi Kumar", role="FARMER", phone_number="9876500000", address=_ADDRESS_B),
@@ -163,6 +162,21 @@ class ProfileAddressPersistenceTestCase(unittest.TestCase):
         self.assertEqual(created.address.village, "Ongole")
         # farmer-1's own row is unaffected.
         self.assertEqual(profile_service.get_profile("farmer-1").location_id, "loc-1")
+
+    def test_registering_an_address_matching_an_existing_row_reuses_it(self):
+        # req #2: signing up with an address that exactly matches an
+        # existing `locations` row (loc-2, seeded below) points the new
+        # profile at that row rather than creating a duplicate — the same
+        # get-or-create behaviour used for animals/herds/reports (see
+        # geo_service.get_or_create_location).
+        self.fake.seed("locations", [{"id": "loc-2", **_ADDRESS_B}])
+        created = profile_service.create_profile(
+            "farmer-2",
+            ProfileCreate(full_name="Ravi Kumar", role="FARMER", phone_number="9876500000", address=_ADDRESS_B),
+        )
+        self.assertEqual(created.location_id, "loc-2")
+        refetched = profile_service.get_profile("farmer-2")
+        self.assertEqual(refetched.location_id, "loc-2")
 
 
 if __name__ == "__main__":

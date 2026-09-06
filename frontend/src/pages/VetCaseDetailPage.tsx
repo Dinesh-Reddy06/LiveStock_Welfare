@@ -14,6 +14,7 @@ import MediaGallery from '../components/MediaGallery'
 import UrgencyBadge from '../components/UrgencyBadge'
 import type { HealthReportDetail } from '../types'
 import { STATUS_BADGE_TONE, statusLabel } from '../utils/caseStatus'
+import { symptomLabel } from '../utils/symptomLabels'
 
 /** Veterinarian's full review of a single case: report details, affected
  * animal/herd, symptoms, evaluation result and explanation, attached media,
@@ -182,7 +183,10 @@ export default function VetCaseDetailPage() {
         </h2>
         <p className="section-hint">
           {t('vetCaseDetail.symptomsReported', {
-            symptoms: detail.symptoms.length > 0 ? detail.symptoms.join(', ') : t('vetCaseDetail.noSymptomsRecorded'),
+            symptoms:
+              detail.symptoms.length > 0
+                ? detail.symptoms.map((code) => symptomLabel(t, code)).join(', ')
+                : t('vetCaseDetail.noSymptomsRecorded'),
           })}
         </p>
         {detail.condition_trend && (

@@ -11,21 +11,21 @@ _OWNER_ROLE = ("FARMER",)
 
 
 @router.get("", response_model=list[HerdOut])
-async def list_my_herds(
+def list_my_herds(
     current: AuthenticatedUser = Depends(require_role(*_OWNER_ROLE)),
 ) -> list[HerdOut]:
     return herd_service.list_herds(current.user_id)
 
 
 @router.post("", response_model=HerdOut, status_code=status.HTTP_201_CREATED)
-async def create_herd(
+def create_herd(
     payload: HerdCreate, current: AuthenticatedUser = Depends(require_role(*_OWNER_ROLE))
 ) -> HerdOut:
     return herd_service.create_herd(current.user_id, payload)
 
 
 @router.get("/{herd_id}", response_model=HerdOut)
-async def get_herd(
+def get_herd(
     herd_id: str, current: AuthenticatedUser = Depends(require_role(*_OWNER_ROLE))
 ) -> HerdOut:
     try:
@@ -35,7 +35,7 @@ async def get_herd(
 
 
 @router.put("/{herd_id}", response_model=HerdOut)
-async def update_herd(
+def update_herd(
     herd_id: str,
     payload: HerdUpdate,
     current: AuthenticatedUser = Depends(require_role(*_OWNER_ROLE)),
@@ -47,7 +47,7 @@ async def update_herd(
 
 
 @router.delete("/{herd_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_herd(
+def delete_herd(
     herd_id: str, current: AuthenticatedUser = Depends(require_role(*_OWNER_ROLE))
 ) -> None:
     try:

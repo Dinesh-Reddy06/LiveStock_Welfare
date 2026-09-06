@@ -60,6 +60,8 @@ nothing. No coordinates are ever invented; every tier is a real geocoding
 lookup, and if every tier fails, this degrades to the existing
 cache/unavailable handling below exactly as before.
 """
+import asyncio
+import functools
 import json
 import logging
 import urllib.error
@@ -74,7 +76,16 @@ from app.models.weather import EnvironmentalAdvisory, WeatherContext, WeatherSna
 logger = logging.getLogger(__name__)
 
 WEATHER_CACHE_TTL_MINUTES = 60
-REQUEST_TIMEOUT_SECONDS = 5
+REQUEST_TIMEOUT_SECONDS = 4
+
+# POST-TEST BUG REPORT fix (issues #1/#2): the hard ceiling every async
+# caller waits on (see get_weather_context_async below) — comfortably above
+# the worst realistic case (up to 3 sequential geocode tiers + 1 forecast
+# call, each bounded by REQUEST_TIMEOUT_SECONDS above = ~16s), so a slow but
+# genuinely working lookup still gets to finish, while a lookup that somehow
+# ignores its own timeout (e.g. a DNS resolution stall) can never leave a
+# caller — or the shared event loop, see below — waiting forever.
+WEATHER_ASYNC_TIMEOUT_SECONDS = 18
 
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 GEOCODING_URL = "https://geocoding-api.open-meteo.com/v1/search"
@@ -292,20 +303,89 @@ def _latest_observation_row(location_id: str) -> Optional[dict]:
     return rows[0] if rows else None
 
 
-def _snapshot_from_row(row: dict) -> WeatherSnapshot:
+def _snapshot_from_row(row: dict, *, location_id: Optional[str] = None, source: str = "EXACT") -> WeatherSnapshot:
+    """Builds a snapshot from a `weather_observations` row. `location_id`
+    defaults to the row's own location -- pass the originally-requested
+    location's id when this row was borrowed from a different (nearby) one
+    (see `_nearby_snapshot` below), so the response always reports weather
+    "for" the location that was actually asked about."""
     return WeatherSnapshot(
-        location_id=row["location_id"],
+        location_id=location_id or row["location_id"],
         temperature_c=_as_float(row.get("temperature")),
         humidity_percent=_as_float(row.get("humidity")),
         rainfall_mm=_as_float(row.get("rainfall")),
         weather_condition=row.get("weather_condition"),
         observed_at=_parse_timestamp(row["observed_at"]),
+        source=source,
     )
 
 
 def _is_fresh(row: dict) -> bool:
     cutoff = now_utc() - timedelta(minutes=WEATHER_CACHE_TTL_MINUTES)
     return _parse_timestamp(row["observed_at"]) >= cutoff
+
+
+def _location_ids_sharing(column: str, value: Optional[str], *, exclude_id: str) -> List[str]:
+    """All `locations.id`s (other than `exclude_id`) whose `column` exactly
+    matches `value` -- used only to find candidates for the district/state
+    weather fallback tiers below. Best-effort: any DB error just yields no
+    candidates, same as "nothing found" (see PHASE 1 item 5)."""
+    value = (value or "").strip()
+    if not value:
+        return []
+    try:
+        result = get_supabase_admin().table("locations").select("id").eq(column, value).execute()
+    except Exception:  # noqa: BLE001
+        logger.warning("Failed to list locations sharing %s=%r for weather fallback", column, value, exc_info=True)
+        return []
+    return [row["id"] for row in (result.data or []) if row.get("id") != exclude_id]
+
+
+def _freshest_observation(location_ids: List[str]) -> Optional[dict]:
+    """The single most recent `weather_observations` row among the given
+    location ids, if any -- real data other locations already have on file,
+    used only to borrow a nearby reading (see `_nearby_snapshot`)."""
+    if not location_ids:
+        return None
+    try:
+        result = (
+            get_supabase_admin()
+            .table("weather_observations")
+            .select("*")
+            .in_("location_id", location_ids)
+            .order("observed_at", desc=True)
+            .limit(1)
+            .execute()
+        )
+    except Exception:  # noqa: BLE001
+        logger.warning("Failed to read nearby weather observations", exc_info=True)
+        return None
+    rows = result.data or []
+    return rows[0] if rows else None
+
+
+def _nearby_snapshot(location_id: str, location_row: dict) -> Optional[WeatherSnapshot]:
+    """PHASE 1 (item 5): required district-level (then state/regional)
+    fallback tier. Only reached when this exact location has genuinely no
+    reading of its own (never cached, and a live fetch just failed) --
+    borrows the freshest real reading already on file for another location
+    in the same district, then the same state, rather than jumping straight
+    to "unavailable". Still never fabricated: every value here is a real
+    past reading for a real nearby location; `WeatherSnapshot.source` says
+    which tier it came from so the UI can be honest about it."""
+    district = location_row.get("district")
+    district_ids = _location_ids_sharing("district", district, exclude_id=location_id)
+    row = _freshest_observation(district_ids)
+    if row:
+        return _snapshot_from_row(row, location_id=location_id, source="DISTRICT")
+
+    state = location_row.get("state")
+    state_ids = _location_ids_sharing("state", state, exclude_id=location_id)
+    row = _freshest_observation(state_ids)
+    if row:
+        return _snapshot_from_row(row, location_id=location_id, source="STATE")
+
+    return None
 
 
 def _get_or_fetch_snapshot(location_id: str) -> Optional[WeatherSnapshot]:
@@ -330,9 +410,19 @@ def _get_or_fetch_snapshot(location_id: str) -> Optional[WeatherSnapshot]:
         return live
 
     # Live fetch didn't work out -- a genuine (if possibly stale) past
-    # reading is still better than nothing, and it's never fabricated.
+    # reading for this EXACT location is still better than nothing, and
+    # it's never fabricated. Only when this location has no reading of its
+    # own at all do we broaden to district, then state (see
+    # `_nearby_snapshot`) -- exact data always wins over borrowed data,
+    # however old, since it's still honestly this location's own reading.
     if cached_row:
         return _snapshot_from_row(cached_row)
+
+    if location_row:
+        nearby = _nearby_snapshot(location_id, location_row)
+        if nearby is not None:
+            return nearby
+
     return None
 
 
@@ -385,3 +475,43 @@ def get_weather_context(location_id: str) -> WeatherContext:
     if snapshot is None:
         return WeatherContext(location_id=location_id, weather=None, advisories=[], unavailable_reason=UNAVAILABLE_MESSAGE)
     return WeatherContext(location_id=location_id, weather=snapshot, advisories=_advisories_for(snapshot))
+
+
+async def get_weather_context_async(location_id: str) -> WeatherContext:
+    """POST-TEST BUG REPORT fix (issues #1/#2) — the async-safe entry point
+    every route handler should call instead of get_weather_context directly.
+
+    get_weather_context (and everything under it — urllib's blocking HTTP
+    calls, the synchronous supabase-py client) is ordinary, blocking Python.
+    Every route in this backend is declared `async def`, and uvicorn runs
+    them all on one shared asyncio event loop; calling a blocking function
+    directly from an async handler blocks that ENTIRE event loop for the
+    call's full duration, stalling every other concurrent request on the
+    server — not just this one. Weather is the one feature in this backend
+    that makes real calls to a third-party network (Open-Meteo), so it's the
+    one most likely to actually be slow or unreachable on a given network,
+    and when it is, it was taking the whole app down with it (dashboard
+    loads, animal/report creation, case actions — everything queues up
+    behind the blocked event loop). Offloading the blocking work to the
+    default executor thread pool (the same technique FastAPI's own
+    `run_in_threadpool` uses under the hood, done directly here with the
+    standard library so this module has no framework import of its own to
+    keep in sync with whatever FastAPI version is installed) moves it off
+    the event loop entirely; `wait_for` adds a hard ceiling so a lookup that
+    somehow ignores its own internal timeout (e.g. a DNS stall) can never
+    leave the caller — or the "Checking local weather..." UI — waiting
+    forever. Still never raises, matching get_weather_context.
+    """
+    loop = asyncio.get_running_loop()
+    try:
+        return await asyncio.wait_for(
+            loop.run_in_executor(None, functools.partial(get_weather_context, location_id)),
+            timeout=WEATHER_ASYNC_TIMEOUT_SECONDS,
+        )
+    except asyncio.TimeoutError:
+        logger.warning(
+            "Weather lookup for location %s exceeded %ss; returning unavailable rather than hanging",
+            location_id,
+            WEATHER_ASYNC_TIMEOUT_SECONDS,
+        )
+        return WeatherContext(location_id=location_id, weather=None, advisories=[], unavailable_reason=UNAVAILABLE_MESSAGE)

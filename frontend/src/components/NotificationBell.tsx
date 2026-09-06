@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
+import type { TFunction } from 'i18next'
 
 import { apiClient } from '../api/apiClient'
 import { useAuth } from '../context/AuthContext'
@@ -15,13 +16,34 @@ import Icon from './Icon'
 // transport, and a hackathon-scale poll is a reasonable, honest substitute
 // for real-time (never presented as "live").
 //
-// Note (i18n known limitation): notification `title`/`message` are
-// generated and stored as English text server-side at write time (see
-// notification_service.py) — this UI chrome is fully translated, but the
-// notification content itself cannot be retroactively translated without a
-// backend change (storing translation keys/params instead of rendered
-// text). See the Step 13 report.
+// FINAL REMAINING FIXES pass (issue #3): notification `title`/`message`
+// used to be generated and stored as plain English text server-side at
+// write time (see notification_service.py), with no key this UI's i18n
+// system could translate — this chrome (headings, buttons, empty/error
+// states) was already fully translated, but a notification's own content
+// stayed English regardless of the selected language. The backend now
+// optionally also sends `title_key`/`message_key`/`params` alongside the
+// always-present plain-English fallback; renderTitle/renderMessage below
+// use the key (through the SAME t() this component already calls for
+// everything else) whenever one is present, and fall back to the raw text
+// otherwise — so older notifications, and the few types that deliberately
+// keep plain text (a person's own free-typed reason/notes can't be
+// machine-translated), keep rendering exactly as before.
 const POLL_INTERVAL_MS = 30_000
+
+function renderTitle(t: TFunction, notification: NotificationItem): string {
+  if (notification.title_key) {
+    return t(notification.title_key, { ...notification.params, defaultValue: notification.title })
+  }
+  return notification.title
+}
+
+function renderMessage(t: TFunction, notification: NotificationItem): string {
+  if (notification.message_key) {
+    return t(notification.message_key, { ...notification.params, defaultValue: notification.message })
+  }
+  return notification.message
+}
 
 export default function NotificationBell() {
   const { t } = useTranslation()
@@ -167,8 +189,8 @@ export default function NotificationBell() {
                         <Icon name={NOTIFICATION_TYPE_ICON[notification.type]} size={16} />
                       </span>
                       <span className="notification-item-body">
-                        <span className="notification-item-title">{notification.title}</span>
-                        <span className="notification-item-message">{notification.message}</span>
+                        <span className="notification-item-title">{renderTitle(t, notification)}</span>
+                        <span className="notification-item-message">{renderMessage(t, notification)}</span>
                         <span className="notification-item-when">{formatRelativeTime(notification.created_at)}</span>
                       </span>
                       {!notification.is_read && <span className="notification-item-dot" aria-hidden="true" />}

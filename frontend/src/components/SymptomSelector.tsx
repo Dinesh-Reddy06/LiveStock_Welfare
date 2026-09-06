@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import type { Symptom } from '../types'
+import { symptomCategoryLabel, symptomLabel } from '../utils/symptomLabels'
 import Icon from './Icon'
 
 interface Props {
@@ -33,10 +34,17 @@ export default function SymptomSelector({ symptoms, selectedIds, onChange }: Pro
   const filtered = useMemo(() => {
     const query = filter.trim().toLowerCase()
     if (!query) return symptoms
+    // PHASE 1 (item 6): match against the translated display label (in the
+    // user's current language) as well as the raw code/category — typing a
+    // Hindi/Telugu word to filter now works, not just the English code.
     return symptoms.filter(
-      (s) => s.code.toLowerCase().includes(query) || (s.category ?? '').toLowerCase().includes(query),
+      (s) =>
+        s.code.toLowerCase().includes(query) ||
+        (s.category ?? '').toLowerCase().includes(query) ||
+        symptomLabel(t, s.code).toLowerCase().includes(query) ||
+        symptomCategoryLabel(t, s.category).toLowerCase().includes(query),
     )
-  }, [symptoms, filter])
+  }, [symptoms, filter, t])
 
   const grouped = filtered.reduce<Record<string, Symptom[]>>((acc, symptom) => {
     const key = symptom.category ?? 'OTHER'
@@ -66,7 +74,7 @@ export default function SymptomSelector({ symptoms, selectedIds, onChange }: Pro
 
       {Object.entries(grouped).map(([category, items]) => (
         <div key={category} className="symptom-group">
-          <p className="symptom-group-label">{category}</p>
+          <p className="symptom-group-label">{symptomCategoryLabel(t, category)}</p>
           <div className="symptom-chip-grid">
             {items.map((symptom) => {
               const selected = selectedIds.includes(symptom.id)
@@ -79,7 +87,7 @@ export default function SymptomSelector({ symptoms, selectedIds, onChange }: Pro
                   onClick={() => toggle(symptom.id)}
                 >
                   {selected && <Icon name="checkCircle" size={14} />}
-                  {symptom.code}
+                  {symptomLabel(t, symptom.code)}
                 </button>
               )
             })}

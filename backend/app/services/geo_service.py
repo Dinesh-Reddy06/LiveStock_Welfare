@@ -101,25 +101,142 @@ def get_location(location_id: Optional[str]) -> Optional[LocationOut]:
     return LocationOut(**row.data) if row and row.data else None
 
 
-def ensure_own_district_coverage(role: str, profile_id: str, district: Optional[str]) -> None:
-    """FINAL BUG-FIX pass, req #8/#16: a Vet/Para-Vet's service area and an
-    Official's jurisdiction must be based on THEIR OWN configured district,
-    never a checkbox list preloaded from every district in the system. This
-    additively makes sure the profile's own current district is always one
-    of the districts they cover -- called whenever a Vet/Para-Vet/Official
-    saves their profile address (see profile_service.py). Additive only: it
-    never removes a district the account already covers, so a professional
-    who legitimately covers more than one district never loses that."""
+_MAX_SERVICE_AREAS = 5
+
+
+class ServiceAreaError(GeoError):
+    """Raised by register_vet_coverage/register_official_jurisdiction when
+    the requested coverage is invalid (wrong count, or a village that isn't
+    actually inside the declared district)."""
+
+
+def _normalize_village(value: str) -> str:
+    return " ".join(value.strip().split())
+
+
+def register_vet_coverage(profile_id: str, primary_district: str, service_areas: List[str]) -> None:
+    """PHASE 1 (items 3/7/9): registers a Veterinarian/Para-Vet's coverage
+    ONCE, at profile creation -- one primary district plus 1-5 service-area
+    villages, all necessarily within that same district (there is no
+    separate district field per village, so "within the declared district"
+    holds by construction rather than needing an external gazetteer to
+    check against). Replace-all semantics on the underlying
+    `vet_service_areas` table, but this is only ever called once, from
+    profile_service.create_profile -- there is deliberately no matching
+    "update" entry point anymore (see the prototype location rule: no
+    normal editing of a registered service area after signup).
+
+    A vet/para-vet's `get_vet_districts()` (used everywhere case filtering
+    already happens) keeps working unchanged: every row this writes shares
+    the same `district` value, so the existing "set of covered districts"
+    reads back as a single-item set, and the existing unscoped/uncovered
+    fallbacks are untouched.
+    """
+    district = (primary_district or "").strip()
     if not district:
-        return
+        raise ServiceAreaError(422, "A primary district is required.")
+
+    seen: Set[str] = set()
+    villages: List[str] = []
+    for raw in service_areas:
+        village = _normalize_village(raw)
+        if not village:
+            continue
+        key = village.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        villages.append(village)
+
+    if not (1 <= len(villages) <= _MAX_SERVICE_AREAS):
+        raise ServiceAreaError(
+            422, f"Provide between 1 and {_MAX_SERVICE_AREAS} service-area villages (got {len(villages)})."
+        )
+
+    supabase = get_supabase_admin()
+    supabase.table("vet_service_areas").delete().eq("vet_id", profile_id).execute()
+    supabase.table("vet_service_areas").insert(
+        [{"vet_id": profile_id, "district": district, "village": village} for village in villages]
+    ).execute()
+
+
+def register_official_jurisdiction(profile_id: str, primary_district: str) -> None:
+    """PHASE 1 (items 3/10): registers an Official's jurisdiction ONCE, at
+    profile creation -- exactly one district (this prototype's maximum),
+    display-only thereafter. Replace-all on `official_jurisdictions`, called
+    only from profile_service.create_profile."""
+    district = (primary_district or "").strip()
+    if not district:
+        raise ServiceAreaError(422, "A jurisdiction district is required.")
+    supabase = get_supabase_admin()
+    supabase.table("official_jurisdictions").delete().eq("official_id", profile_id).execute()
+    supabase.table("official_jurisdictions").insert({"official_id": profile_id, "district": district}).execute()
+
+
+def get_primary_district(role: str, profile_id: str) -> Optional[str]:
+    """The single district this Vet/Para-Vet/Official registered -- `None`
+    for an account that predates this phase (unscoped, sees everything, per
+    the existing compatibility fallback) or for a role this doesn't apply
+    to. Every row registered for one profile shares the same district (see
+    register_vet_coverage/register_official_jurisdiction above), so the
+    first one is authoritative."""
     if role in ("VETERINARIAN", "PARA_VET"):
-        existing = set(get_vet_districts(profile_id))
-        if district not in existing:
-            set_vet_districts(profile_id, sorted(existing | {district}))
+        districts = get_vet_districts(profile_id)
     elif role == "OFFICIAL":
-        existing = set(get_official_districts(profile_id))
-        if district not in existing:
-            set_official_districts(profile_id, sorted(existing | {district}))
+        districts = get_official_districts(profile_id)
+    else:
+        return None
+    return districts[0] if districts else None
+
+
+def get_service_area_villages(profile_id: str) -> List[str]:
+    """The Vet/Para-Vet's own registered service-area villages (req #7/#8/
+    #9's "exact registered service area" tier) -- empty for an
+    unscoped/legacy account or a non-vet role."""
+    supabase = get_supabase_admin()
+    rows = (
+        supabase.table("vet_service_areas").select("village").eq("vet_id", profile_id).execute().data or []
+    )
+    return sorted({row["village"] for row in rows if row.get("village")})
+
+
+def location_priority(
+    primary_district: Optional[str],
+    service_villages: List[str],
+    covered_districts: Set[str],
+    case_district: Optional[str],
+    case_village: Optional[str],
+) -> Optional[int]:
+    """PHASE 1 (item 8, vet/para-vet case priority -- also reused by
+    officials for consistency): returns a location-priority tier, or `None`
+    if the case should be excluded from this account's normal coverage.
+
+    2 -- same district AND an exact match on one of the account's
+         registered service-area villages (highest priority).
+    1 -- same district, but not an exact village match ("visible with lower
+         location priority"); OR the account is unscoped/legacy (no
+         registered district at all -- sees everything, unchanged
+         compatibility fallback); OR the case's district isn't covered by
+         ANY account of this role system-wide (the existing "don't leave an
+         uncovered district's cases invisible to everyone" fallback).
+    None -- outside the account's declared district, and at least one
+         account of this role does cover that district -- excluded from
+         normal coverage, per req #8 ("Outside district: exclude").
+
+    Deliberately never decides visibility by village match alone (req #8:
+    "Do not rely only on exact village matching") -- district match is
+    checked first and is what the exclusion rule is based on; the village
+    match only ever raises priority within an already-included case.
+    """
+    if not primary_district:
+        return 1
+    if case_district == primary_district:
+        village_norm = _normalize_village(case_village or "").lower()
+        service_norm = {v.lower() for v in service_villages}
+        return 2 if village_norm and village_norm in service_norm else 1
+    if not case_district or case_district not in covered_districts:
+        return 1
+    return None
 
 
 def list_districts() -> List[str]:

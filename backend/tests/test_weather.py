@@ -192,6 +192,110 @@ class WeatherCacheTestCase(_WeatherTestBase):
         self.assertEqual(ctx.advisories, [])
         self.assertEqual(ctx.unavailable_reason, weather_service.UNAVAILABLE_MESSAGE)
 
+    # -----------------------------------------------------------------
+    # PHASE 1 (item 5): required exact -> district -> state/regional ->
+    # genuine-unavailable fallback chain. The tests above already cover
+    # "exact" (fresh cache, live fetch, stale-cache) and the final
+    # "genuinely unavailable" rung; these cover the two new rungs in
+    # between -- borrowing a real, recent reading from another location in
+    # the same district, then the same state, only once this exact
+    # location has no reading of its own at all.
+    # -----------------------------------------------------------------
+
+    def test_district_level_fallback_borrows_a_nearby_reading(self):
+        self._seed_location(LOC_HOME, "Home District", with_coords=True)
+        # A different village, same district, with its own real, fresh
+        # reading -- LOC_HOME itself has never been fetched or cached.
+        self._seed_location("loc-neighbor", "Home District", with_coords=True)
+        self._seed_observation("loc-neighbor", weather_service.now_utc() - timedelta(minutes=5), temperature=33.0)
+
+        with unittest.mock.patch.object(weather_service, "_http_get_json", return_value=None):
+            ctx = weather_service.get_weather_context(LOC_HOME)
+
+        self.assertIsNotNone(ctx.weather)
+        self.assertIsNone(ctx.unavailable_reason)
+        self.assertEqual(ctx.weather.temperature_c, 33.0)
+        self.assertEqual(ctx.weather.source, "DISTRICT")
+        # Reported as weather "for" the location that was actually asked
+        # about, not the neighbor it was borrowed from.
+        self.assertEqual(ctx.weather.location_id, LOC_HOME)
+
+    def test_district_fallback_prefers_the_freshest_neighbor(self):
+        self._seed_location(LOC_HOME, "Home District", with_coords=True)
+        self._seed_location("loc-old", "Home District", with_coords=True)
+        self._seed_location("loc-new", "Home District", with_coords=True)
+        self._seed_observation("loc-old", weather_service.now_utc() - timedelta(hours=3), temperature=20.0)
+        self._seed_observation("loc-new", weather_service.now_utc() - timedelta(minutes=10), temperature=34.0)
+
+        with unittest.mock.patch.object(weather_service, "_http_get_json", return_value=None):
+            ctx = weather_service.get_weather_context(LOC_HOME)
+
+        self.assertEqual(ctx.weather.temperature_c, 34.0)
+        self.assertEqual(ctx.weather.source, "DISTRICT")
+
+    def test_own_exact_stale_reading_still_wins_over_a_fresher_neighbor(self):
+        # Exact data always wins over borrowed data, however old -- it's
+        # still honestly this location's own reading (see
+        # test_live_fetch_failure_falls_back_to_stale_reading_not_nothing
+        # above for the equivalent single-location case).
+        self._seed_location(LOC_HOME, "Home District", with_coords=True)
+        self._seed_location("loc-neighbor", "Home District", with_coords=True)
+        self._seed_observation(LOC_HOME, weather_service.now_utc() - timedelta(hours=6), temperature=22.0)
+        self._seed_observation("loc-neighbor", weather_service.now_utc() - timedelta(minutes=5), temperature=33.0)
+
+        with unittest.mock.patch.object(weather_service, "_http_get_json", return_value=None):
+            ctx = weather_service.get_weather_context(LOC_HOME)
+
+        self.assertEqual(ctx.weather.temperature_c, 22.0)
+        self.assertEqual(ctx.weather.source, "EXACT")
+
+    def test_state_level_fallback_used_only_when_district_has_nothing(self):
+        self._seed_location(LOC_HOME, "Home District", with_coords=True)
+        # No other location in "Home District" has ever been observed, but
+        # a different district in the same state ("Test State", the default
+        # _seed_location state) does.
+        self._seed_location("loc-other-district", "Other District", with_coords=True)
+        self._seed_observation("loc-other-district", weather_service.now_utc() - timedelta(minutes=15), temperature=29.0)
+
+        with unittest.mock.patch.object(weather_service, "_http_get_json", return_value=None):
+            ctx = weather_service.get_weather_context(LOC_HOME)
+
+        self.assertIsNotNone(ctx.weather)
+        self.assertEqual(ctx.weather.temperature_c, 29.0)
+        self.assertEqual(ctx.weather.source, "STATE")
+        self.assertEqual(ctx.weather.location_id, LOC_HOME)
+
+    def test_district_fallback_is_preferred_over_state_fallback(self):
+        self._seed_location(LOC_HOME, "Home District", with_coords=True)
+        self._seed_location("loc-same-district", "Home District", with_coords=True)
+        self._seed_location("loc-other-district", "Other District", with_coords=True)
+        self._seed_observation("loc-same-district", weather_service.now_utc() - timedelta(minutes=20), temperature=31.0)
+        self._seed_observation("loc-other-district", weather_service.now_utc() - timedelta(minutes=1), temperature=40.0)
+
+        with unittest.mock.patch.object(weather_service, "_http_get_json", return_value=None):
+            ctx = weather_service.get_weather_context(LOC_HOME)
+
+        # District tier wins even though the state-tier reading is fresher --
+        # district is a closer, more relevant approximation than state.
+        self.assertEqual(ctx.weather.temperature_c, 31.0)
+        self.assertEqual(ctx.weather.source, "DISTRICT")
+
+    def test_no_reading_anywhere_at_all_is_still_a_plain_unavailable(self):
+        # Nobody, anywhere, has ever had a reading -- the required chain's
+        # genuine last resort still applies (same assertion as
+        # test_no_cache_and_live_fetch_failure_is_a_plain_unavailable, with
+        # an explicit district-fallback attempt in between that also comes
+        # up empty).
+        self._seed_location(LOC_HOME, "Home District", with_coords=True)
+        self._seed_location("loc-neighbor", "Home District", with_coords=True)
+        # loc-neighbor exists but was never observed either.
+
+        with unittest.mock.patch.object(weather_service, "_http_get_json", return_value=None):
+            ctx = weather_service.get_weather_context(LOC_HOME)
+
+        self.assertIsNone(ctx.weather)
+        self.assertEqual(ctx.unavailable_reason, weather_service.UNAVAILABLE_MESSAGE)
+
     def test_unknown_location_id_degrades_to_unavailable_not_an_exception(self):
         # No location row at all -- e.g. a stale/bad id. get_weather_context
         # must never raise regardless of what goes wrong underneath it.

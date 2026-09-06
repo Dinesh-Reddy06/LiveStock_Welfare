@@ -116,6 +116,19 @@ export default function FarmerWeatherCard() {
             </p>
           )}
 
+          {/* PHASE 1 (item 5): required exact -> district -> state fallback
+              chain. weather.source is only 'DISTRICT'/'STATE' when the
+              farmer's own registered village had no reading of its own and
+              a nearby location's real reading was borrowed instead — say so
+              plainly instead of presenting it as this village's own live
+              weather. */}
+          {weather.source === 'DISTRICT' && profile?.address?.district && (
+            <p className="section-hint">{t('weather.approximateDistrict', { district: profile.address.district })}</p>
+          )}
+          {weather.source === 'STATE' && profile?.address?.state && (
+            <p className="section-hint">{t('weather.approximateState', { state: profile.address.state })}</p>
+          )}
+
           {(weather.humidity_percent !== null || weather.rainfall_mm !== null) && (
             <div className="weather-hero-extra">
               {weather.humidity_percent !== null && (

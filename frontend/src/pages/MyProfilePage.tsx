@@ -3,26 +3,27 @@ import { useTranslation } from 'react-i18next'
 
 import { ApiError } from '../api/apiClient'
 import Alert from '../components/Alert'
-import AddressFields, { addressFromLocation, isAddressComplete } from '../components/AddressFields'
 import Card from '../components/Card'
-import DistrictAssignmentCard from '../components/DistrictAssignmentCard'
 import Icon from '../components/Icon'
 import { useAuth } from '../context/AuthContext'
-import type { Address } from '../types'
 
+/**
+ * PHASE 1 (item 3, "prototype location rule"): a registered address, and
+ * (for Vet/Para-Vet/Official) service-area villages/jurisdiction, are
+ * collected exactly once at signup and are DISPLAY-ONLY here from then on —
+ * this page no longer renders AddressFields or DistrictAssignmentCard, and
+ * never sends `address`/service-area data back to the API. Only full name,
+ * preferred language and phone number stay self-service (see
+ * AuthContext.updateProfile, and ProfileUpdate on the backend, which no
+ * longer even accepts an address).
+ */
 export default function MyProfilePage() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { profile, updateProfile } = useAuth()
 
   const [fullName, setFullName] = useState(profile?.full_name ?? '')
   const [preferredLanguage, setPreferredLanguage] = useState(profile?.preferred_language ?? 'en')
   const [phoneNumber, setPhoneNumber] = useState(profile?.phone_number ?? '')
-  // req #2: every role's own address is editable here, prefilled from what
-  // was saved at signup — free-text, never a dropdown of other users'
-  // addresses. Changing it only ever repoints this profile at a
-  // different/new location row (see backend geo_service.get_or_create_location);
-  // it never mutates or affects any existing report/animal/herd location.
-  const [address, setAddress] = useState<Address>(addressFromLocation(profile?.address))
 
   const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
@@ -36,7 +37,6 @@ export default function MyProfilePage() {
     setFullName(profile.full_name)
     setPreferredLanguage(profile.preferred_language)
     setPhoneNumber(profile.phone_number ?? '')
-    setAddress(addressFromLocation(profile.address))
   }, [profile])
 
   if (!profile) return <p className="loading-text">{t('common.loading')}</p>
@@ -50,10 +50,6 @@ export default function MyProfilePage() {
       setFormError(t('auth.signup.phoneRequired'))
       return
     }
-    if (!isAddressComplete(address)) {
-      setFormError(t('auth.signup.addressRequired'))
-      return
-    }
 
     setSubmitting(true)
     try {
@@ -61,7 +57,6 @@ export default function MyProfilePage() {
         full_name: fullName.trim(),
         preferred_language: preferredLanguage,
         phone_number: phoneNumber.trim(),
-        address,
       })
       setSavedMessage(t('profile.saveSuccess'))
     } catch (err) {
@@ -71,6 +66,8 @@ export default function MyProfilePage() {
       setSubmitting(false)
     }
   }
+
+  const address = profile.address
 
   return (
     <div className="page page-narrow">
@@ -88,7 +85,19 @@ export default function MyProfilePage() {
 
           <label>
             {t('profile.preferredLanguage')}
-            <select value={preferredLanguage} onChange={(e) => setPreferredLanguage(e.target.value)}>
+            <select
+              value={preferredLanguage}
+              onChange={(e) => {
+                // Same consistency fix as the signup flow (issue #4's own
+                // requirement: "language selector behavior must remain
+                // consistent with the rest of the application") -- switch
+                // the UI immediately rather than only staging a value for
+                // the next Save Changes.
+                const next = e.target.value
+                setPreferredLanguage(next)
+                void i18n.changeLanguage(next)
+              }}
+            >
               <option value="en">English</option>
               <option value="te">తెలుగు (Telugu)</option>
               <option value="hi">हिन्दी (Hindi)</option>
@@ -107,12 +116,6 @@ export default function MyProfilePage() {
           </label>
           <p className="section-hint">{t('profile.phonePrivacyHint')}</p>
 
-          <h2 className="section-heading" style={{ fontSize: '0.95rem' }}>
-            {t('profile.addressHeading')}
-          </h2>
-          <p className="section-hint">{t('profile.addressHint')}</p>
-          <AddressFields value={address} onChange={setAddress} />
-
           {formError && <Alert variant="error">{formError}</Alert>}
           {savedMessage && <Alert variant="success">{savedMessage}</Alert>}
 
@@ -125,37 +128,94 @@ export default function MyProfilePage() {
         </form>
       </Card>
 
-      {profile.role === 'VETERINARIAN' && (
-        <DistrictAssignmentCard
-          icon="mapPin"
-          title={t('profile.vetServiceAreasTitle')}
-          description={t('profile.vetServiceAreasDescription')}
-          emptyHint={t('profile.vetServiceAreasEmptyHint')}
-          getPath="/vet/service-areas"
-          putPath="/vet/service-areas"
-        />
-      )}
+      <Card>
+        <h2 className="section-heading">
+          <Icon name="mapPin" size={17} />
+          {t('profile.addressHeading')}
+        </h2>
+        <p className="section-hint">{t('profile.registeredLocationHint')}</p>
+        {address ? (
+          <dl className="detail-list">
+            <div>
+              <dt>{t('address.village')}</dt>
+              <dd>{address.village}</dd>
+            </div>
+            {address.block && (
+              <div>
+                <dt>{t('address.blockOptional')}</dt>
+                <dd>{address.block}</dd>
+              </div>
+            )}
+            <div>
+              <dt>{t('address.district')}</dt>
+              <dd>{address.district}</dd>
+            </div>
+            <div>
+              <dt>{t('address.state')}</dt>
+              <dd>{address.state}</dd>
+            </div>
+          </dl>
+        ) : (
+          <p className="section-hint">{t('profile.noAddressOnFile')}</p>
+        )}
+      </Card>
 
-      {profile.role === 'PARA_VET' && (
-        <DistrictAssignmentCard
-          icon="mapPin"
-          title={t('profile.vetServiceAreasTitle')}
-          description={t('profile.paraVetServiceAreasDescription')}
-          emptyHint={t('profile.paraVetServiceAreasEmptyHint')}
-          getPath="/para-vet/service-areas"
-          putPath="/para-vet/service-areas"
-        />
+      {(profile.role === 'VETERINARIAN' || profile.role === 'PARA_VET') && (
+        <Card>
+          <h2 className="section-heading">
+            <Icon name="mapPin" size={17} />
+            {t('profile.vetServiceAreasTitle')}
+          </h2>
+          <p className="section-hint">
+            {profile.role === 'VETERINARIAN'
+              ? t('profile.vetServiceAreasDescription')
+              : t('profile.paraVetServiceAreasDescription')}
+          </p>
+          {profile.primary_district ? (
+            <dl className="detail-list">
+              <div>
+                <dt>{t('profile.primaryDistrictLabel')}</dt>
+                <dd>{profile.primary_district}</dd>
+              </div>
+              <div>
+                <dt>{t('profile.serviceAreaVillagesLabel')}</dt>
+                <dd>{profile.service_areas.join(', ')}</dd>
+              </div>
+            </dl>
+          ) : (
+            <p className="section-hint">{t('vetDashboard.showingEveryDistrict')}</p>
+          )}
+        </Card>
       )}
 
       {profile.role === 'OFFICIAL' && (
-        <DistrictAssignmentCard
-          icon="shield"
-          title={t('profile.officialJurisdictionTitle')}
-          description={t('profile.officialJurisdictionDescription')}
-          emptyHint={t('profile.officialJurisdictionEmptyHint')}
-          getPath="/official/jurisdictions"
-          putPath="/official/jurisdictions"
-        />
+        <Card>
+          <h2 className="section-heading">
+            <Icon name="shield" size={17} />
+            {t('profile.officialJurisdictionTitle')}
+          </h2>
+          <p className="section-hint">{t('profile.officialJurisdictionDescription')}</p>
+          <dl className="detail-list">
+            <div>
+              <dt>{t('auth.signup.departmentLabel')}</dt>
+              <dd>{profile.department ?? '—'}</dd>
+            </div>
+            <div>
+              <dt>{t('auth.signup.designationLabel')}</dt>
+              <dd>{profile.designation ?? '—'}</dd>
+            </div>
+            <div>
+              <dt>{t('profile.jurisdictionDistrictLabel')}</dt>
+              <dd>{profile.primary_district ?? t('officialDashboard.showingEveryDistrict')}</dd>
+            </div>
+            {address && (
+              <div>
+                <dt>{t('profile.jurisdictionStateLabel')}</dt>
+                <dd>{address.state}</dd>
+              </div>
+            )}
+          </dl>
+        </Card>
       )}
     </div>
   )

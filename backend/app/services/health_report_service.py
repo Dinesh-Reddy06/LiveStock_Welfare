@@ -213,6 +213,10 @@ def _fetch_symptom_inputs(report_id: str) -> List[SymptomInput]:
 
 
 def _fetch_case_updates(report_id: str) -> List[CaseUpdateOut]:
+    """PHASE 1 fix (item 2): this used to call profile_service.get_profile()
+    once per case-update row just to resolve `updated_by_role` -- a genuine
+    N+1 (a report with a long history of claim/status/field-visit updates
+    meant one query per row). Batched into a single `.in_()` lookup."""
     supabase = get_supabase_admin()
     result = (
         supabase.table("case_updates")
@@ -221,19 +225,22 @@ def _fetch_case_updates(report_id: str) -> List[CaseUpdateOut]:
         .order("created_at", desc=False)
         .execute()
     )
-    updates: List[CaseUpdateOut] = []
-    for row in result.data or []:
-        updater = profile_service.get_profile(row["updated_by"]) if row.get("updated_by") else None
-        updates.append(
-            CaseUpdateOut(
-                id=row["id"],
-                status=row["status"],
-                notes=row.get("notes"),
-                updated_by_role=updater.role if updater else None,
-                created_at=row["created_at"],
-            )
+    rows = result.data or []
+    updater_ids = list({row["updated_by"] for row in rows if row.get("updated_by")})
+    roles_by_id: dict = {}
+    if updater_ids:
+        profile_rows = supabase.table("profiles").select("id,role").in_("id", updater_ids).execute().data or []
+        roles_by_id = {row["id"]: row["role"] for row in profile_rows}
+    return [
+        CaseUpdateOut(
+            id=row["id"],
+            status=row["status"],
+            notes=row.get("notes"),
+            updated_by_role=roles_by_id.get(row.get("updated_by")),
+            created_at=row["created_at"],
         )
-    return updates
+        for row in rows
+    ]
 
 
 def build_report_detail(report_row: dict, viewer_role: str, viewer_user_id: str) -> HealthReportDetail:
@@ -369,6 +376,12 @@ def request_assistance(report_id: str, farmer_id: str) -> HealthReportDetail:
                     "Veterinary assistance requested",
                     f"A farmer in {district} has requested veterinary assistance for a health report.",
                     related_report_id=report_id,
+                    # FINAL REMAINING FIXES pass (issue #3): `district` is a
+                    # place name from this project's own location data, not
+                    # user-typed free text -- safe to interpolate.
+                    title_key="notifications.messages.assistanceRequested.title",
+                    message_key="notifications.messages.assistanceRequested.message",
+                    params={"district": district},
                 )
         except Exception:  # noqa: BLE001 - notifications are best-effort, see notification_service docstring
             logger.warning("Failed to notify vets/para-vets for report %s", report_id, exc_info=True)
@@ -390,6 +403,9 @@ def add_field_visit_note(
     first_aid_given: bool = False,
     first_aid_details: Optional[str] = None,
     first_aid_date=None,
+    other_treatment_given: bool = False,
+    other_treatment_details: Optional[str] = None,
+    other_treatment_date=None,
 ) -> HealthReportDetail:
     """MAJOR PHASE 1: a para-vet's field observation/follow-up note on a
     case they're authorized to view (see _can_view's PARA_VET branch).
@@ -459,6 +475,29 @@ def add_field_visit_note(
                 )
             except Exception:  # noqa: BLE001 - the field-visit note itself must still succeed
                 logger.warning("Failed to record first aid from field visit for report %s", report_id, exc_info=True)
+        # PHASE 1 (item 9): a third, independent structured category --
+        # "other treatment/intervention" -- alongside vaccination and
+        # first-aid/bandaging-dressing above. Recorded as its own
+        # treatment_records row (a report can have more than one), same
+        # best-effort/never-block-the-note handling as the other two.
+        if other_treatment_given:
+            try:
+                care_service.create_treatment(
+                    para_vet_id,
+                    "PARA_VET",
+                    TreatmentCreate(
+                        animal_id=animal_id,
+                        herd_id=herd_id,
+                        related_report_id=report_id,
+                        treatment_date=other_treatment_date or datetime.now().date(),
+                        treatment_description=other_treatment_details or "Other treatment given (field visit)",
+                        notes=notes,
+                    ),
+                )
+            except Exception:  # noqa: BLE001 - the field-visit note itself must still succeed
+                logger.warning(
+                    "Failed to record other treatment from field visit for report %s", report_id, exc_info=True
+                )
 
     # Req #14: the reporting farmer, and the vet actually handling this case
     # (if any), both count as "meaningful changes/follow-up" recipients —
@@ -472,6 +511,13 @@ def add_field_visit_note(
             "Field visit recorded on your report",
             f"{actor} added a field visit note to your report.",
             related_report_id=report_id,
+            # FINAL REMAINING FIXES pass (issue #3): `actor` is a name
+            # resolved from this project's own profile data, not free text
+            # someone typed -- safe to interpolate into a translated
+            # template, same as `district` above.
+            title_key="notifications.messages.fieldVisitRecordedForReporter.title",
+            message_key="notifications.messages.fieldVisitRecordedForReporter.message",
+            params={"actor": actor},
         )
         if row.get("assigned_vet_id"):
             notification_service.create(
@@ -480,6 +526,9 @@ def add_field_visit_note(
                 "Field visit note added",
                 f"{actor} added a field visit note to a case you're handling.",
                 related_report_id=report_id,
+                title_key="notifications.messages.fieldVisitRecordedForVet.title",
+                message_key="notifications.messages.fieldVisitRecordedForVet.message",
+                params={"actor": actor},
             )
     except Exception:  # noqa: BLE001 - notifications are best-effort, see notification_service docstring
         logger.warning("Failed to notify on field visit note for report %s", report_id, exc_info=True)

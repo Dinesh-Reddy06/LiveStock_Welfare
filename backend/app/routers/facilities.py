@@ -22,7 +22,7 @@ _REGISTRATION_ROLES = ("VETERINARIAN", "PARA_VET", "OFFICIAL")
 
 
 @router.get("", response_model=List[FacilityOut])
-async def list_facilities(
+def list_facilities(
     district: Optional[str] = Query(default=None, description="Filter to facilities in this district"),
     _current: AuthenticatedUser = Depends(get_current_user),
 ) -> List[FacilityOut]:
@@ -30,7 +30,7 @@ async def list_facilities(
 
 
 @router.post("", response_model=FacilityOut, status_code=201)
-async def register_facility(
+def register_facility(
     payload: FacilityCreate, _current: AuthenticatedUser = Depends(require_role(*_REGISTRATION_ROLES))
 ) -> FacilityOut:
     """Register a new diagnostic center/lab (or dispensary/hospital/clinic)

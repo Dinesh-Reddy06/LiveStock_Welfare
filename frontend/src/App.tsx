@@ -4,6 +4,8 @@ import Layout from './components/Layout'
 import ProtectedRoute from './components/ProtectedRoute'
 import RoleRoute from './components/RoleRoute'
 import { AuthProvider, useAuth } from './context/AuthContext'
+import AccountStatusPage from './pages/AccountStatusPage'
+import AdminApplicationsPage from './pages/AdminApplicationsPage'
 import AnimalFormPage from './pages/AnimalFormPage'
 import AnimalsListPage from './pages/AnimalsListPage'
 import FarmerDashboard from './pages/FarmerDashboard'
@@ -30,12 +32,17 @@ import ReportResult from './pages/ReportResult'
 import SignupPage from './pages/SignupPage'
 import VetCaseDetailPage from './pages/VetCaseDetailPage'
 import VetDashboardPage from './pages/VetDashboardPage'
-import { roleHomePath } from './utils/roleHome'
+import { postAuthPath } from './utils/roleHome'
 
 const _FARMER_LIKE = ['FARMER'] as const
 const _VET = ['VETERINARIAN'] as const
 const _PARA_VET = ['PARA_VET'] as const
 const _OFFICIAL = ['OFFICIAL'] as const
+// PHASE 2 (2026), item 6: ADMIN is a real, separate role from OFFICIAL —
+// never publicly selectable at signup (see RoleCoverageFields/SignupPage,
+// neither of which ever offers it), so this allow-list is reachable only
+// by an account provisioned directly at the database level.
+const _ADMIN = ['ADMIN'] as const
 // MAJOR PHASE 1, section B: the unified animal/herd history timeline is
 // read by a farmer (their own animals/herds) and by a veterinarian/para-vet
 // (professional access to any animal/herd) — but never by an official, who
@@ -49,8 +56,17 @@ const _HISTORY_VIEWERS = ['FARMER', 'VETERINARIAN', 'PARA_VET'] as const
 // path — a veterinarian has no use for the farmer dashboard, and vice
 // versa. See utils/roleHome.ts.
 function RoleHome() {
-  const { profile } = useAuth()
-  return <Navigate to={roleHomePath(profile?.role)} replace />
+  const { profile, loading, profileLoading, session } = useAuth()
+  // PHASE 1 BUG FIX (item 2): don't redirect on an incomplete read. While
+  // the session/profile fetch is still in flight this used to send an
+  // authenticated user with a real profile to /no-access for a moment
+  // (roleHomePath(undefined)) before correcting itself once the profile
+  // arrived — a visible wrong-page flash on every login and refresh.
+  if (loading || (session && profileLoading)) return null
+  // PHASE 2 (2026), item 5: a PENDING/REJECTED professional's "home" is the
+  // account-status page, never their (nonexistent) dashboard — see
+  // postAuthPath.
+  return <Navigate to={postAuthPath(profile)} replace />
 }
 
 export default function App() {
@@ -60,6 +76,7 @@ export default function App() {
         <Route path="/login" element={<LoginPage />} />
         <Route path="/signup" element={<SignupPage />} />
         <Route path="/finish-setup" element={<FinishSetupPage />} />
+        <Route path="/account-status" element={<AccountStatusPage />} />
 
         <Route element={<ProtectedRoute />}>
           <Route element={<Layout />}>
@@ -102,6 +119,10 @@ export default function App() {
               <Route path="/official/escalations/:escalationId" element={<OfficialEscalationDetailPage />} />
               <Route path="/official/trends" element={<OfficialTrendsPage />} />
               <Route path="/official/geospatial-risk" element={<OfficialGeospatialRiskPage />} />
+            </Route>
+
+            <Route element={<RoleRoute allow={[..._ADMIN]} />}>
+              <Route path="/admin/applications" element={<AdminApplicationsPage />} />
             </Route>
 
             <Route path="/no-access" element={<NoAccessPage />} />

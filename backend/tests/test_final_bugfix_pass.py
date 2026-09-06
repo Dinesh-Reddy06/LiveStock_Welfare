@@ -6,8 +6,15 @@ test_reference_and_profile_location.py, test_weather.py, and
 test_para_vet_and_care_records.py:
 
   - get_or_create_location's dedupe-by-exact-match-or-insert behaviour
-  - a Vet/Para-Vet/Official's own district is folded into their service
-    area/jurisdiction automatically, additively, on profile save
+  - a Vet/Para-Vet/Official's registered coverage (primary district, plus
+    service-area villages for Vet/Para-Vet) is set explicitly, once, at
+    signup, and is immune to later profile updates (see
+    RegisteredCoverageIsSetOnceTestCase -- reworked for PHASE 1 (2026),
+    items 3/7/9/10, which replaced the auto-fold-from-address behaviour this
+    class used to test with explicit registration; see
+    test_phase1_coverage_registration.py for focused geo_service-level
+    coverage of register_vet_coverage/register_official_jurisdiction/
+    location_priority themselves)
   - Diagnostic Center/Lab registration + district-scoped visibility + the
     explicit empty state (never inventing a facility)
   - Geospatial risk rollup uses real report/alert data, never fabricated
@@ -83,22 +90,44 @@ class GetOrCreateLocationTestCase(_BaseTestCase):
         self.assertNotEqual(with_block, without_block)
 
 
-class OwnDistrictAutoCoverageTestCase(_BaseTestCase):
-    """req #8/#16: a Vet/Para-Vet/Official's service area/jurisdiction must
-    be based on their OWN configured district, never a preloaded checkbox
-    list of every district in the system."""
+class RegisteredCoverageIsSetOnceTestCase(_BaseTestCase):
+    """PHASE 1 (2026), items 3/7/9/10 -- supersedes the old "auto-fold own
+    address's district into coverage" behaviour this class used to test
+    (that auto-derivation, and the additive manual-district-editing UI it
+    fed into, no longer exist). A Vet/Para-Vet/Official now explicitly
+    registers their own primary district (+ service-area villages, for
+    Vet/Para-Vet) ONCE at signup, via ProfileCreate's role-specific fields
+    -- never derived from their address, and never editable afterward."""
 
-    def test_vet_signup_folds_their_own_district_into_service_areas(self):
+    def test_vet_signup_registers_their_declared_primary_district_and_villages(self):
         profile_service.create_profile(
             "vet-1",
-            ProfileCreate(full_name="Dr. Vet", role="VETERINARIAN", phone_number="9876543210", address=_ADDRESS),
+            ProfileCreate(
+                full_name="Dr. Vet",
+                role="VETERINARIAN",
+                phone_number="9876543210",
+                address=_ADDRESS,
+                primary_district="Nellore",
+                service_areas=["Kandukur", "Ongole"],
+                professional_id_number="VCI-12345",
+            ),
         )
         self.assertEqual(geo_service.get_vet_districts("vet-1"), ["Nellore"])
+        self.assertEqual(geo_service.get_service_area_villages("vet-1"), ["Kandukur", "Ongole"])
 
-    def test_official_signup_folds_their_own_district_into_jurisdiction(self):
+    def test_official_signup_registers_their_declared_jurisdiction_district(self):
         profile_service.create_profile(
             "official-1",
-            ProfileCreate(full_name="An Official", role="OFFICIAL", phone_number="9876543210", address=_ADDRESS),
+            ProfileCreate(
+                full_name="An Official",
+                role="OFFICIAL",
+                phone_number="9876543210",
+                address=_ADDRESS,
+                primary_district="Nellore",
+                department="Department of Animal Husbandry",
+                designation="District Veterinary Officer",
+                professional_id_number="GOVT-EMP-1",
+            ),
         )
         self.assertEqual(geo_service.get_official_districts("official-1"), ["Nellore"])
 
@@ -109,27 +138,30 @@ class OwnDistrictAutoCoverageTestCase(_BaseTestCase):
         )
         self.assertEqual(geo_service.get_vet_districts("farmer-1"), [])
 
-    def test_updating_profile_address_additively_extends_coverage_never_removes_it(self):
+    def test_updating_profile_never_touches_registered_coverage(self):
+        # PHASE 1 (item 3, "prototype location rule"): registered coverage
+        # is display-only after signup -- ProfileUpdate doesn't even accept
+        # coverage fields any more (see its docstring), so a name/language/
+        # phone-only update must leave the vet's registered district and
+        # service areas completely untouched.
         profile_service.create_profile(
             "vet-1",
-            ProfileCreate(full_name="Dr. Vet", role="VETERINARIAN", phone_number="9876543210", address=_ADDRESS),
+            ProfileCreate(
+                full_name="Dr. Vet",
+                role="VETERINARIAN",
+                phone_number="9876543210",
+                address=_ADDRESS,
+                primary_district="Nellore",
+                service_areas=["Kandukur"],
+                professional_id_number="VCI-12345",
+            ),
         )
-        # The vet manually added a second district they also cover (must be
-        # a real, known district -- see geo_service._validate_districts).
-        self.fake.seed(
-            "locations", [{"id": "loc-guntur", "village": "Guntur Town", "block": None, "district": "Guntur", "state": "AP"}]
-        )
-        geo_service.set_vet_districts("vet-1", ["Nellore", "Guntur"])
-
-        # Later moves house to a different district -- their manually-added
-        # extra coverage (Guntur) must survive, never silently wiped.
-        new_address = {"village": "Ongole", "district": "Prakasam", "state": "Andhra Pradesh"}
         profile_service.update_profile(
             "vet-1",
-            ProfileUpdate(full_name="Dr. Vet", preferred_language="en", phone_number="9876543210", address=new_address),
+            ProfileUpdate(full_name="Dr. Vet M.D.", preferred_language="hi", phone_number="9876543210"),
         )
-        districts = set(geo_service.get_vet_districts("vet-1"))
-        self.assertEqual(districts, {"Nellore", "Guntur", "Prakasam"})
+        self.assertEqual(geo_service.get_vet_districts("vet-1"), ["Nellore"])
+        self.assertEqual(geo_service.get_service_area_villages("vet-1"), ["Kandukur"])
 
 
 class DiagnosticCenterRegistrationTestCase(_BaseTestCase):

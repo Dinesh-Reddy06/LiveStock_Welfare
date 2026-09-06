@@ -303,7 +303,43 @@
     "loadError": "Could not load notifications.",
     "markAllError": "Could not mark all as read.",
     "bellAria": "Notifications",
-    "bellAriaUnread": "Notifications ({{count}} unread)"
+    "bellAriaUnread": "Notifications ({{count}} unread)",
+    "messages": {
+      "vetReviewing": {
+        "title": "A veterinarian is reviewing your report",
+        "message": "A veterinarian has started reviewing your health report and may follow up with next steps."
+      },
+      "caseResolved": {
+        "title": "Your case has been resolved",
+        "message": "The veterinarian handling your report has marked it resolved."
+      },
+      "caseStatusUpdated": {
+        "title": "Update on your report",
+        "message": "Your report's status was updated to {{status}}."
+      },
+      "assistanceRequested": {
+        "title": "Veterinary assistance requested",
+        "message": "A farmer in {{district}} has requested veterinary assistance for a health report."
+      },
+      "fieldVisitRecordedForReporter": {
+        "title": "Field visit recorded on your report",
+        "message": "{{actor}} added a field visit note to your report."
+      },
+      "fieldVisitRecordedForVet": {
+        "title": "Field visit note added",
+        "message": "{{actor}} added a field visit note to a case you're handling."
+      },
+      "diagnosticResultAvailable": {
+        "title": "Diagnostic result available",
+        "message": "A result is available for a diagnostic referral you requested."
+      },
+      "caseEscalated": {
+        "title": "Case escalated in {{district}}"
+      },
+      "escalationStatusUpdated": {
+        "title": "Escalation status updated"
+      }
+    }
   },
   "reportDetail": {
     "backToMyReports": "Back to my reports",
@@ -384,7 +420,11 @@
     "firstAidDetailsLabel": "What was done",
     "firstAidDateLabel": "Date given (if known)",
     "vaccineNameRequired": "Please enter the vaccine name.",
-    "firstAidDetailsRequired": "Please describe the first aid given."
+    "firstAidDetailsRequired": "Please describe the first aid given.",
+    "otherTreatmentGiven": "Other treatment or intervention given?",
+    "otherTreatmentDetailsLabel": "What was done",
+    "otherTreatmentDateLabel": "Date given (if known)",
+    "otherTreatmentDetailsRequired": "Please describe the treatment or intervention given."
   },
   "caseTimeline": {
     "noActivity": "No activity yet."
@@ -458,7 +498,12 @@
         "title": "Wet conditions",
         "message": "Recent rainfall has been significant. Check drainage around housing/water sources and watch for insect/vector breeding in standing water."
       }
-    }
+    },
+    "approximateDistrict": "Exact local reading isn't available — showing recent weather for the {{district}} district instead.",
+    "approximateState": "Exact local and district readings aren't available — showing recent weather for {{state}} instead.",
+    "approximateDistrictGeneric": "Exact reading for this location is not available — showing a recent reading from elsewhere in the same district instead.",
+    "approximateStateGeneric": "Exact and district readings for this location are not available — showing a recent reading from elsewhere in the same state instead.",
+    "surveillanceDisclaimer": "Environmental context for surveillance awareness only — it does not itself indicate or diagnose a disease outbreak."
   },
   "profile": {
     "heading": "My profile",
@@ -471,15 +516,21 @@
     "saveFailed": "Could not save your profile.",
     "saveSuccess": "Your profile has been updated.",
     "vetServiceAreasTitle": "Service areas",
-    "vetServiceAreasDescription": "Districts you cover. Assistance requests from farmers are prioritized to vets covering that district — leave this empty to see requests from every district, same as before.",
+    "vetServiceAreasDescription": "Your primary district and the villages you cover, set at registration. Assistance requests from farmers are prioritized for your villages first, then elsewhere in your district.",
     "vetServiceAreasEmptyHint": "No districts selected — you'll see unclaimed requests from every district.",
-    "paraVetServiceAreasDescription": "Districts you cover. Field cases are scoped to these districts — leave this empty to see cases from every district.",
+    "paraVetServiceAreasDescription": "Your primary district and the villages you cover, set at registration. Field cases are prioritized for your villages first, then elsewhere in your district.",
     "paraVetServiceAreasEmptyHint": "No districts selected — you'll see cases from every district.",
     "officialJurisdictionTitle": "Jurisdiction",
-    "officialJurisdictionDescription": "Districts you're responsible for. Your dashboard, alerts, and trends are scoped to these districts — leave this empty to see every district, same as before.",
+    "officialJurisdictionDescription": "Your department, designation, and jurisdiction district, set at registration. Your dashboard, alerts, and trends are scoped to this district.",
     "officialJurisdictionEmptyHint": "No districts selected — you'll see surveillance data for every district.",
     "addressHeading": "Your address",
-    "addressHint": "Your own village/block/district/state. Editing this only updates your profile — it never changes any report, animal, or herd address already on file."
+    "addressHint": "Your own village/block/district/state. Editing this only updates your profile — it never changes any report, animal, or herd address already on file.",
+    "registeredLocationHint": "Set once when you registered. Contact support if this needs to change.",
+    "noAddressOnFile": "No address on file.",
+    "primaryDistrictLabel": "Primary district",
+    "serviceAreaVillagesLabel": "Service area villages",
+    "jurisdictionDistrictLabel": "Jurisdiction district",
+    "jurisdictionStateLabel": "Jurisdiction state"
   },
   "districtAssignment": {
     "loadError": "Could not load districts. Please check your connection and try again.",
@@ -601,7 +652,8 @@
     "myCasesHeading": "My cases ({{count}})",
     "reviewCase": "Review case",
     "claimCase": "Claim case",
-    "myResolvedCasesHeading": "My resolved cases ({{count}})"
+    "myResolvedCasesHeading": "My resolved cases ({{count}})",
+    "showingDistrict": "Showing requests from {{district}} — your villages get top priority: {{villages}}."
   },
   "paraVetDashboard": {
     "heading": "Field cases",
@@ -614,7 +666,8 @@
     "emptyDescription": "Cases will appear here once a farmer has requested veterinary assistance.",
     "reviewCase": "Review case",
     "activeCasesHeading": "Active cases ({{count}})",
-    "resolvedCasesHeading": "Resolved cases ({{count}})"
+    "resolvedCasesHeading": "Resolved cases ({{count}})",
+    "showingDistrict": "Showing cases from {{district}} — your villages get top priority: {{villages}}."
   },
   "officialDashboard": {
     "heading": "Community surveillance",
@@ -637,7 +690,8 @@
     "noAlertsDescription": "As reports accumulate, this early-warning engine watches for symptom clusters, elevated mortality, and unusual increases in reporting across each area. Nothing unusual has been detected so far.",
     "howItWorksHeading": "How this dashboard works",
     "howItWorksBody": "A separate, complementary early-warning engine watches every farmer-submitted report for patterns a single report can't show on its own — several reports in one area sharing a symptom, an unusual spike in report volume, or elevated mortality. It never replaces the individual triage guidance a farmer receives; it only looks across reports for signals worth an official's attention.",
-    "decisionSupportDisclaimer": "This is decision support, not a diagnosis or an official case count — always verify in the field before acting."
+    "decisionSupportDisclaimer": "This is decision support, not a diagnosis or an official case count — always verify in the field before acting.",
+    "showingDistrict": "Showing surveillance data for {{district}}."
   },
   "officialAlerts": {
     "heading": "Early-warning alerts",
@@ -708,7 +762,7 @@
     "updateFailed": "Could not update this escalation."
   },
   "officialTrends": {
-    "heading": "Trends & analytics",
+    "heading": "Trends & Environmental Context",
     "description": "Community-level patterns over the last {{days}} days.",
     "loadError": "Could not load trends. Please check your connection and try again.",
     "reportsOverTimeHeading": "Reports over time",
@@ -766,7 +820,29 @@
       "phoneRequired": "Please enter your phone number.",
       "addressRequired": "Please enter a complete address (village, district, and state).",
       "addressHeading": "Your address",
-      "addressHint": "Your own village/block/district/state — used as your saved default address, never shared as a directory of other users' addresses."
+      "addressHint": "Your own village/block/district/state — used as your saved default address, never shared as a directory of other users' addresses.",
+      "coverageHeading": "Your service coverage",
+      "coverageHint": "Set once when you sign up. This is shown on your profile afterwards and can't be changed there.",
+      "coverageRequired": "Please set your primary district and at least one service area village (up to 5).",
+      "departmentLabel": "Department / organization",
+      "departmentPlaceholder": "e.g. Department of Animal Husbandry",
+      "designationLabel": "Designation",
+      "designationPlaceholder": "e.g. District Veterinary Officer",
+      "jurisdictionDistrictLabel": "Jurisdiction district",
+      "jurisdictionHeading": "Your jurisdiction",
+      "jurisdictionHint": "Set once when you sign up. This is shown on your profile afterwards and can't be changed there.",
+      "jurisdictionRequired": "Please enter your department, designation, and jurisdiction district.",
+      "primaryDistrictLabel": "Primary district",
+      "serviceAreaPlaceholder": "e.g. Kandukur",
+      "serviceAreasHint": "Add 1 to 5 villages you'll cover, all within your primary district.",
+      "serviceAreasLabel": "Service area villages",
+      "addServiceArea": "Add another village",
+      "professionalIdNumberLabel": "Professional ID / registration number",
+      "professionalIdNumberPlaceholderVet": "e.g. veterinary council registration number",
+      "professionalIdNumberPlaceholderOfficial": "e.g. employee / government ID number",
+      "documentsTitle": "Upload verification documents",
+      "documentsSubtitle": "Your account is created. Upload at least one document so an admin can verify your registration — you can add more later from your account status page.",
+      "documentsContinue": "Continue"
     },
     "noAccess": {
       "heading": "No dashboard for this account yet",
@@ -783,6 +859,30 @@
       "retrying": "Retrying…",
       "signOut": "Sign out",
       "retryFailed": "Still could not set up your profile. Please check your connection and try again, or contact support if this keeps happening."
+    },
+    "documents": {
+      "heading": "Verification documents",
+      "hint": "Upload clear photos or PDFs of your professional identity, license/registration, and appointment or employment proof. These are private and visible only to admins reviewing your application.",
+      "typeLabel": "Document type",
+      "fileLabel": "File",
+      "fileRequired": "Please choose a file to upload.",
+      "upload": "Upload document",
+      "uploading": "Uploading…",
+      "uploadFailed": "Could not upload the document. Please try again.",
+      "type": {
+        "GOVERNMENT_ID": "Government / professional ID",
+        "LICENSE_OR_REGISTRATION": "License or registration certificate",
+        "APPOINTMENT_OR_EMPLOYMENT_PROOF": "Appointment or employment proof",
+        "OTHER": "Other supporting document"
+      }
+    },
+    "accountStatus": {
+      "pendingHeading": "Verification pending",
+      "pendingBody": "Your account verification is pending. Your submitted documents are under review. You will be able to access the platform once your account is approved.",
+      "rejectedHeading": "Verification rejected",
+      "rejectedBody": "Your application was not approved.",
+      "rejectedReasonLabel": "Reason:",
+      "signOut": "Sign out"
     }
   },
   "media": {
@@ -843,5 +943,76 @@
     "villagesCount": "{{count}} village(s)",
     "noBlockData": "No block-level data for this district.",
     "noBlockLabel": "No block recorded"
+  },
+  "symptom": {
+    "FEVER": "Fever",
+    "LETHARGY": "Lethargy",
+    "WEAKNESS": "Weakness",
+    "LOSS_OF_APPETITE": "Loss of appetite",
+    "WEIGHT_LOSS": "Weight loss",
+    "DEHYDRATION": "Dehydration",
+    "COUGH": "Cough",
+    "COUGHING": "Coughing",
+    "DIFFICULTY_BREATHING": "Difficulty breathing",
+    "NASAL_DISCHARGE": "Nasal discharge",
+    "RAPID_BREATHING": "Rapid breathing",
+    "DIARRHEA": "Diarrhea",
+    "VOMITING": "Vomiting",
+    "BLOATING": "Bloating",
+    "CONSTIPATION": "Constipation",
+    "LAMENESS": "Lameness",
+    "SWELLING": "Swelling",
+    "STIFFNESS": "Stiffness",
+    "SKIN_LESIONS": "Skin lesions",
+    "HAIR_LOSS": "Hair loss",
+    "ITCHING": "Itching",
+    "WOUNDS": "Wounds",
+    "ABORTION": "Abortion",
+    "DIFFICULT_BIRTHING": "Difficult birthing",
+    "REDUCED_MILK_YIELD": "Reduced milk yield",
+    "CIRCLING": "Circling",
+    "TREMORS": "Tremors",
+    "PARALYSIS": "Paralysis",
+    "CONVULSIONS": "Convulsions"
+  },
+  "symptomCategory": {
+    "GENERAL": "General",
+    "RESPIRATORY": "Respiratory",
+    "DIGESTIVE": "Digestive",
+    "MUSCULOSKELETAL": "Musculoskeletal",
+    "SKIN": "Skin",
+    "REPRODUCTIVE": "Reproductive",
+    "NEUROLOGICAL": "Neurological",
+    "OTHER": "Other"
+  },
+  "admin": {
+    "heading": "Professional verification applications",
+    "filterLabel": "Filter by status",
+    "status": {
+      "PENDING": "Pending",
+      "APPROVED": "Approved",
+      "REJECTED": "Rejected",
+      "ALL": "All",
+      "label": "Status"
+    },
+    "roleLabel": {
+      "VETERINARIAN": "Veterinarian",
+      "PARA_VET": "Para-vet",
+      "OFFICIAL": "Official"
+    },
+    "empty": "No applications match this filter.",
+    "loadFailed": "Could not load applications. Please try again.",
+    "actionFailed": "Could not complete that action. Please try again.",
+    "documentLoadFailed": "Could not load the document. Please try again.",
+    "addressLabel": "Address",
+    "coverageLabel": "Service coverage",
+    "jurisdictionLabel": "Jurisdiction",
+    "professionalIdLabel": "Professional ID",
+    "documentsLabel": "Documents",
+    "noDocuments": "No documents uploaded yet.",
+    "viewDocument": "View",
+    "approve": "Approve",
+    "reject": "Reject",
+    "rejectReasonPlaceholder": "Reason (optional)"
   }
 }

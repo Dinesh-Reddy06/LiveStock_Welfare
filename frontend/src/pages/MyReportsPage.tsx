@@ -32,21 +32,28 @@ export default function MyReportsPage() {
   const [syncing, setSyncing] = useState(false)
   const [tab, setTab] = useState<ReportTab>('ACTIVE')
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (cancelled?: () => boolean) => {
     try {
       const list = await apiClient.get<HealthReportListItem[]>('/health-reports/me')
+      if (cancelled?.()) return
       setReports(list)
       setError(null)
     } catch {
+      if (cancelled?.()) return
       setError(t('myReports.loadError'))
     } finally {
-      setLoading(false)
+      if (!cancelled?.()) setLoading(false)
     }
   }, [t])
 
   useEffect(() => {
-    void load()
+    // PHASE 1 fix (item 2, "missing loading cleanup").
+    let cancelled = false
+    void load(() => cancelled)
     setQueued(listQueuedReports())
+    return () => {
+      cancelled = true
+    }
   }, [load])
 
   async function handleSyncNow() {

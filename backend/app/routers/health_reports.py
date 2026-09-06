@@ -20,7 +20,7 @@ _REPORTER_ROLES = ("FARMER",)
 
 
 @router.post("", response_model=HealthReportResponse, status_code=201)
-async def create_health_report(
+def create_health_report(
     payload: HealthReportCreate,
     current: AuthenticatedUser = Depends(require_role(*_REPORTER_ROLES)),
 ) -> HealthReportResponse:
@@ -31,14 +31,14 @@ async def create_health_report(
 
 
 @router.get("/me", response_model=List[HealthReportListItem])
-async def list_my_health_reports(
+def list_my_health_reports(
     current: AuthenticatedUser = Depends(require_role(*_REPORTER_ROLES)),
 ) -> List[HealthReportListItem]:
     return health_report_service.list_reports_for_farmer(current.user_id)
 
 
 @router.get("/{report_id}", response_model=HealthReportDetail)
-async def get_health_report(
+def get_health_report(
     report_id: str, current: AuthenticatedUser = Depends(require_profile)
 ) -> HealthReportDetail:
     # Open to any authenticated role with a profile (farmer, field worker,
@@ -72,11 +72,11 @@ async def get_health_report_weather(
         )
     except HealthReportError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
-    return weather_service.get_weather_context(detail.location.id)
+    return await weather_service.get_weather_context_async(detail.location.id)
 
 
 @router.post("/{report_id}/request-assistance", response_model=HealthReportDetail)
-async def request_veterinary_assistance(
+def request_veterinary_assistance(
     report_id: str, current: AuthenticatedUser = Depends(require_role(*_REPORTER_ROLES))
 ) -> HealthReportDetail:
     """Available regardless of triage level — a farmer may ask for help even
@@ -108,7 +108,7 @@ async def upload_report_media(
 
 
 @router.delete("/{report_id}/media/{media_id}", status_code=204)
-async def delete_report_media(
+def delete_report_media(
     report_id: str,  # noqa: ARG001 - kept in the path for a clear, RESTful URL; ownership is checked via media_id
     media_id: str,
     current: AuthenticatedUser = Depends(require_role(*_REPORTER_ROLES)),

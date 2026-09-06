@@ -321,6 +321,57 @@ class ParaVetBoundaryTestCase(unittest.TestCase):
         self.assertEqual(records[0].treatment_description, "Cleaned and bandaged leg wound")
         self.assertEqual(records[0].related_report_id, "r1")
 
+    def test_field_visit_other_treatment_creates_a_real_treatment_record(self):
+        # PHASE 1 (item 9): the third structured field-visit category --
+        # "other treatment/intervention" -- alongside vaccination and first
+        # aid above, recorded as its own treatment_records row so it shows
+        # up in the animal's unified health history.
+        _seed_report(self.fake, "r1", status="UNDER_REVIEW", animal_id=ANIMAL_ID)
+        para_vet_service.add_field_visit_note(
+            "r1",
+            PARA_VET_1,
+            FieldVisitNoteCreate(
+                notes="Field visit — administered deworming dose.",
+                other_treatment_given=True,
+                other_treatment_details="Administered oral deworming dose",
+                other_treatment_date="2026-03-02",
+            ),
+        )
+        records = care_service.list_treatments_for_animal("FARMER", FARMER_A, ANIMAL_ID)
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0].treatment_description, "Administered oral deworming dose")
+        self.assertEqual(records[0].related_report_id, "r1")
+        self.assertEqual(str(records[0].treatment_date), "2026-03-02")
+
+    def test_field_visit_first_aid_and_other_treatment_both_recorded_independently(self):
+        # The three categories (vaccination/first-aid/other) are independent
+        # -- all three given in the same visit must produce three distinct
+        # records, not overwrite one another.
+        _seed_report(self.fake, "r1", status="UNDER_REVIEW", animal_id=ANIMAL_ID)
+        para_vet_service.add_field_visit_note(
+            "r1",
+            PARA_VET_1,
+            FieldVisitNoteCreate(
+                notes="Field visit — multiple interventions.",
+                vaccination_given=True,
+                vaccine_name="FMD",
+                first_aid_given=True,
+                first_aid_details="Cleaned wound",
+                other_treatment_given=True,
+                other_treatment_details="Administered deworming dose",
+            ),
+        )
+        treatments = care_service.list_treatments_for_animal("FARMER", FARMER_A, ANIMAL_ID)
+        vaccinations = care_service.list_vaccinations_for_animal("FARMER", FARMER_A, ANIMAL_ID)
+        self.assertEqual(len(vaccinations), 1)
+        self.assertEqual({t.treatment_description for t in treatments}, {"Cleaned wound", "Administered deworming dose"})
+
+    def test_other_treatment_given_without_details_rejected(self):
+        from pydantic import ValidationError
+
+        with self.assertRaises(ValidationError):
+            FieldVisitNoteCreate(notes="note", other_treatment_given=True)
+
     def test_field_visit_note_still_saves_when_report_has_no_animal_or_herd(self):
         # No linked animal/herd -- there's nothing to attach a care record
         # to, so this must not raise; the free-text note is still saved.
@@ -368,8 +419,36 @@ class ParaVetBoundaryTestCase(unittest.TestCase):
         # Unscoped (no configured districts): sees both.
         self.assertEqual(len(para_vet_service.list_cases(PARA_VET_1)), 2)
 
-        # Scoped to "Test District" only: sees just r1.
+        # Scoped to "Test District" only: still sees r1 (own district) AND
+        # r2 -- PHASE 1 (item 9, "same model as vet"): para_vet_service now
+        # shares vet_case_service's location_priority logic verbatim,
+        # including its "no local vet/para-vet for this district" fallback
+        # (test_geo_routing.py's VetDistrictRoutingTestCase covers this same
+        # rule for vets) -- "Other District" has no VETERINARIAN or PARA_VET
+        # covering it at all, so it stays visible rather than silently
+        # disappearing just because this para-vet happens to be scoped
+        # elsewhere. See test_district_covered_by_someone_else_is_excluded
+        # below for the case where it IS covered, and correctly excluded.
         geo_service.set_vet_districts(PARA_VET_1, ["Test District"])
+        ids = {item.id for item in para_vet_service.list_cases(PARA_VET_1)}
+        self.assertEqual(ids, {"r1", "r2"})
+
+    def test_district_covered_by_someone_else_is_excluded(self):
+        # The mirror image of the fallback test above: once SOME
+        # veterinarian/para-vet covers "Other District", a para-vet scoped
+        # to "Test District" must no longer see it (req #8: "outside
+        # district: exclude").
+        _seed_report(self.fake, "r1", status="UNDER_REVIEW")  # Test District
+        self.fake.seed(
+            "locations",
+            [{"id": "loc-2", "village": "Other Village", "block": None,
+              "district": "Other District", "state": "Test State"}],
+        )
+        _seed_report(self.fake, "r2", status="UNDER_REVIEW")
+        self.fake.tables["health_reports"][1]["location_id"] = "loc-2"
+
+        geo_service.set_vet_districts(PARA_VET_1, ["Test District"])
+        geo_service.set_vet_districts(VET_1, ["Other District"])
         ids = {item.id for item in para_vet_service.list_cases(PARA_VET_1)}
         self.assertEqual(ids, {"r1"})
 

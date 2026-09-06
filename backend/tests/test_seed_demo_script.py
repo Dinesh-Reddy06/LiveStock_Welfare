@@ -97,9 +97,27 @@ class _BaseTestCase(unittest.TestCase):
         )
 
     def _create_profile(self, role: str) -> str:
+        # PHASE 1 (items 3/7/9/10): Vet/Para-Vet/Official now register their
+        # coverage explicitly at signup (ProfileCreate's role-specific
+        # fields), rather than having it auto-derived from `address` -- see
+        # app/models/profile.py's `_check_role_specific_fields`.
+        extra: dict = {}
+        if role in ("VETERINARIAN", "PARA_VET"):
+            extra = {
+                "primary_district": _ADDRESS["district"],
+                "service_areas": [_ADDRESS["village"]],
+                "professional_id_number": f"TEST-{role}-1",
+            }
+        elif role == "OFFICIAL":
+            extra = {
+                "primary_district": _ADDRESS["district"],
+                "department": "Department of Animal Husbandry",
+                "designation": "District Officer",
+                "professional_id_number": "TEST-OFFICIAL-1",
+            }
         created = profile_service.create_profile(
             f"user-{role.lower()}",
-            ProfileCreate(full_name=f"Test {role.title()}", role=role, phone_number="9876543210", address=_ADDRESS),
+            ProfileCreate(full_name=f"Test {role.title()}", role=role, phone_number="9876543210", address=_ADDRESS, **extra),
         )
         return created.id
 

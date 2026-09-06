@@ -1,5 +1,5 @@
 import type { Session } from '@supabase/supabase-js'
-import { createContext, type ReactNode, useCallback, useContext, useEffect, useState } from 'react'
+import { createContext, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react'
 
 import { apiClient, ApiError } from '../api/apiClient'
 import { supabaseAuth } from '../api/supabaseAuth'
@@ -17,6 +17,18 @@ interface SignupInput {
   preferredLanguage: string
   // Mandatory for every role as of this pass (req #1).
   phoneNumber: string
+  // PHASE 1 (items 3/7/9/10): collected once at registration, for
+  // VETERINARIAN/PARA_VET (primaryDistrict + serviceAreas) and OFFICIAL
+  // (primaryDistrict as their single jurisdiction district, + department/
+  // designation) only — undefined/omitted for FARMER. Never editable again
+  // afterward (see MyProfilePage, which only ever displays these).
+  primaryDistrict?: string
+  serviceAreas?: string[]
+  department?: string
+  designation?: string
+  // PHASE 2 (2026), item 2: required alongside the above for
+  // VETERINARIAN/PARA_VET/OFFICIAL — see RoleCoverageFields.
+  professionalIdNumber?: string
 }
 
 interface SignupOutcome {
@@ -24,12 +36,27 @@ interface SignupOutcome {
    * (yet) — the caller should route to the /finish-setup retry screen
    * instead of the dashboard. */
   profileReady: boolean
+  // PHASE 2 (2026): handed back so SignupPage can offer the document-upload
+  // step for a professional role right away, without a second fetch.
+  profile?: Profile
 }
 
 interface AuthContextValue {
   session: Session | null
   profile: Profile | null
   loading: boolean
+  // PHASE 1 BUG FIX (item 2, "auth/profile races"): `loading` only covers
+  // the initial Supabase session lookup. `profile` is fetched separately,
+  // asynchronously, after a session appears (see loadProfile below) --
+  // there is a real window, on every login and on every full-page refresh,
+  // where `session` is already set but `profile` hasn't resolved yet.
+  // ProtectedRoute used to read that window as "authenticated, no profile"
+  // and redirect to /finish-setup, even for accounts that have a perfectly
+  // good profile -- a visible flash to the wrong route (and, on some
+  // browsers, a lost deep link) on every login/refresh. `profileLoading`
+  // lets callers (ProtectedRoute) distinguish "still checking" from
+  // "checked, and there really is no profile".
+  profileLoading: boolean
   profileError: string | null
   signUp: (input: SignupInput) => Promise<SignupOutcome>
   signIn: (email: string, password: string) => Promise<void>
@@ -44,20 +71,46 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null)
   const [profile, setProfile] = useState<Profile | null>(null)
   const [loading, setLoading] = useState(true)
+  // Starts true: on first mount we don't yet know whether there's a session
+  // to load a profile for. Resolved to false as soon as we know either way
+  // (no session at all, or a profile fetch attempt has completed).
+  const [profileLoading, setProfileLoading] = useState(true)
   const [profileError, setProfileError] = useState<string | null>(null)
 
+  // Guards against a second, genuine race: signUp() fires an explicit
+  // createProfileRow() (a POST) at the same time Supabase's own
+  // onAuthStateChange listener fires loadProfile() (a GET) in response to
+  // the same new session. Whichever resolves LAST used to win — so a
+  // fresh 201 from createProfileRow could be immediately overwritten with
+  // `null` by a 404 from a loadProfile() that started earlier but happened
+  // to resolve later. Every write to `profile` bumps this counter and
+  // captures its own value first, so a stale response can never clobber a
+  // newer one, regardless of resolution order.
+  const profileRequestSeq = useRef(0)
+
   const loadProfile = useCallback(async () => {
+    const seq = ++profileRequestSeq.current
+    setProfileLoading(true)
     try {
       const loaded = await apiClient.get<Profile>('/profiles/me')
+      if (seq !== profileRequestSeq.current) return
       setProfile(loaded)
       setProfileError(null)
     } catch (err) {
+      if (seq !== profileRequestSeq.current) return
       if (err instanceof ApiError && err.status === 404) {
         // Authenticated, but no profile row yet — not an error state, the
         // UI will route to signup-completion.
         setProfile(null)
       } else {
         setProfileError('Could not load your profile. Check your connection and try again.')
+      }
+    } finally {
+      if (seq === profileRequestSeq.current) {
+        // Always resolved here, success or failure — this is the flag
+        // ProtectedRoute waits on before it's safe to conclude "no profile
+        // exists" and redirect to /finish-setup.
+        setProfileLoading(false)
       }
     }
   }, [])
@@ -68,7 +121,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!active) return
       setSession(data.session)
       setLoading(false)
-      if (data.session) void loadProfile()
+      if (data.session) {
+        void loadProfile()
+      } else {
+        // No session at all — there is nothing to load a profile for, so
+        // don't leave profileLoading stuck at its initial `true`.
+        setProfileLoading(false)
+      }
     })
     const { data: listener } = supabaseAuth.auth.onAuthStateChange((_event, newSession) => {
       setSession(newSession)
@@ -76,6 +135,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         void loadProfile()
       } else {
         setProfile(null)
+        setProfileLoading(false)
       }
     })
     return () => {
@@ -85,24 +145,38 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [loadProfile])
 
   const createProfileRow = useCallback(async (input: Omit<SignupInput, 'email' | 'password'>) => {
+    const seq = ++profileRequestSeq.current
     const created = await apiClient.post<Profile>('/profiles/me', {
       full_name: input.fullName,
       role: input.role,
       preferred_language: input.preferredLanguage,
       address: input.address,
       phone_number: input.phoneNumber,
+      primary_district: input.primaryDistrict,
+      service_areas: input.serviceAreas ?? [],
+      department: input.department,
+      designation: input.designation,
+      professional_id_number: input.professionalIdNumber,
     })
+    profileRequestSeq.current = seq
     setProfile(created)
     setProfileError(null)
+    setProfileLoading(false)
+    return created
   }, [])
 
+  // PHASE 1 (item 3, prototype location rule): address/service-areas/
+  // jurisdiction are captured once at registration and are display-only
+  // afterward — this no longer accepts or sends `address`. Kept to name,
+  // language and phone, which stay self-service.
   const updateProfile = useCallback(async (input: ProfileUpdateInput) => {
+    const seq = ++profileRequestSeq.current
     const updated = await apiClient.put<Profile>('/profiles/me', {
       full_name: input.full_name,
       preferred_language: input.preferred_language,
-      address: input.address,
       phone_number: input.phone_number,
     })
+    profileRequestSeq.current = seq
     setProfile(updated)
   }, [])
 
@@ -127,8 +201,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
 
       try {
-        await createProfileRow(input)
-        return { profileReady: true }
+        const created = await createProfileRow(input)
+        return { profileReady: true, profile: created }
       } catch {
         // DEFENSIVE HANDLING (requirement): the Supabase Auth account was
         // created successfully and the user has a valid session, but the
@@ -173,9 +247,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const signOut = useCallback(async () => {
+    // Invalidate any in-flight loadProfile/createProfileRow call so it can
+    // never re-populate `profile` after this sign-out resolves.
+    profileRequestSeq.current += 1
     await supabaseAuth.auth.signOut()
     setProfile(null)
     setProfileError(null)
+    setProfileLoading(false)
   }, [])
 
   return (
@@ -184,6 +262,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         session,
         profile,
         loading,
+        profileLoading,
         profileError,
         signUp,
         signIn,

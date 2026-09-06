@@ -28,7 +28,7 @@ _CARE_WRITE_ROLES = ("VETERINARIAN", "PARA_VET")
 
 
 @router.post("/vaccinations", response_model=VaccinationOut, status_code=status.HTTP_201_CREATED)
-async def create_vaccination(
+def create_vaccination(
     payload: VaccinationCreate, current: AuthenticatedUser = Depends(require_role(*_CARE_WRITE_ROLES))
 ) -> VaccinationOut:
     try:
@@ -38,7 +38,7 @@ async def create_vaccination(
 
 
 @router.post("/treatments", response_model=TreatmentOut, status_code=status.HTTP_201_CREATED)
-async def create_treatment(
+def create_treatment(
     payload: TreatmentCreate, current: AuthenticatedUser = Depends(require_role(*_CARE_WRITE_ROLES))
 ) -> TreatmentOut:
     try:
@@ -48,7 +48,7 @@ async def create_treatment(
 
 
 @router.get("/animals/{animal_id}/vaccinations", response_model=List[VaccinationOut])
-async def list_animal_vaccinations(
+def list_animal_vaccinations(
     animal_id: str, current: AuthenticatedUser = Depends(require_profile)
 ) -> List[VaccinationOut]:
     try:
@@ -58,7 +58,7 @@ async def list_animal_vaccinations(
 
 
 @router.get("/herds/{herd_id}/vaccinations", response_model=List[VaccinationOut])
-async def list_herd_vaccinations(
+def list_herd_vaccinations(
     herd_id: str, current: AuthenticatedUser = Depends(require_profile)
 ) -> List[VaccinationOut]:
     try:
@@ -68,7 +68,7 @@ async def list_herd_vaccinations(
 
 
 @router.get("/animals/{animal_id}/treatments", response_model=List[TreatmentOut])
-async def list_animal_treatments(
+def list_animal_treatments(
     animal_id: str, current: AuthenticatedUser = Depends(require_profile)
 ) -> List[TreatmentOut]:
     try:
@@ -78,7 +78,7 @@ async def list_animal_treatments(
 
 
 @router.get("/herds/{herd_id}/treatments", response_model=List[TreatmentOut])
-async def list_herd_treatments(
+def list_herd_treatments(
     herd_id: str, current: AuthenticatedUser = Depends(require_profile)
 ) -> List[TreatmentOut]:
     try:
@@ -88,7 +88,7 @@ async def list_herd_treatments(
 
 
 @router.get("/animals/{animal_id}/history", response_model=AnimalHistory)
-async def get_animal_history(
+def get_animal_history(
     animal_id: str, current: AuthenticatedUser = Depends(require_profile)
 ) -> AnimalHistory:
     try:
@@ -98,7 +98,7 @@ async def get_animal_history(
 
 
 @router.get("/herds/{herd_id}/history", response_model=HerdHistory)
-async def get_herd_history(herd_id: str, current: AuthenticatedUser = Depends(require_profile)) -> HerdHistory:
+def get_herd_history(herd_id: str, current: AuthenticatedUser = Depends(require_profile)) -> HerdHistory:
     try:
         return history_service.get_herd_history(current.profile.role, current.user_id, herd_id)
     except HerdNotFoundError as exc:

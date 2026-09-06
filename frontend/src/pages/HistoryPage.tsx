@@ -86,24 +86,31 @@ export default function HistoryPage({ kind }: HistoryPageProps) {
   const [formError, setFormError] = useState<string | null>(null)
   const [savedMessage, setSavedMessage] = useState<string | null>(null)
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (cancelled?: () => boolean) => {
     if (!recordId) return
     try {
       const loaded =
         kind === 'animal'
           ? await apiClient.get<AnimalHistory>(`/animals/${recordId}/history`)
           : await apiClient.get<HerdHistory>(`/herds/${recordId}/history`)
+      if (cancelled?.()) return
       setHistory(loaded)
       setError(null)
     } catch {
+      if (cancelled?.()) return
       setError(t('history.loadError', { kind }))
     } finally {
-      setLoading(false)
+      if (!cancelled?.()) setLoading(false)
     }
   }, [kind, recordId, t])
 
   useEffect(() => {
-    void load()
+    // PHASE 1 fix (item 2, "missing loading cleanup").
+    let cancelled = false
+    void load(() => cancelled)
+    return () => {
+      cancelled = true
+    }
   }, [load])
 
   async function handleAddVaccination(e: FormEvent) {

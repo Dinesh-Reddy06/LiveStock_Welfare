@@ -150,7 +150,7 @@ class _Query:
                 if self._table == "alerts":
                     new_row.setdefault("created_at", _now())
                     new_row.setdefault("updated_at", _now())
-                if self._table in ("report_media",):
+                if self._table in ("report_media", "verification_documents"):
                     new_row.setdefault("uploaded_at", _now())
                 if self._table in ("case_updates", "symptoms", "locations", "animals", "herds", "profiles"):
                     new_row.setdefault("created_at", _now())
@@ -232,6 +232,15 @@ class _StorageBucket:
     def upload(self, path, file, file_options=None):
         self._store.storage_objects[(self._bucket, path)] = file
         return {"path": path}
+
+    def download(self, path):
+        # PHASE 2 (2026): the admin verification dashboard reads document
+        # bytes back directly (never a signed URL -- see
+        # verification_service.get_document_content), the same call shape
+        # `supabase-py`'s real storage client exposes.
+        if (self._bucket, path) not in self._store.storage_objects:
+            raise RuntimeError(f"No such object: {path}")
+        return self._store.storage_objects[(self._bucket, path)]
 
     def create_signed_url(self, path, expires_in):
         if (self._bucket, path) not in self._store.storage_objects:

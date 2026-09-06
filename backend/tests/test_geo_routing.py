@@ -186,13 +186,26 @@ class VetDistrictRoutingTestCase(_GeoTestCase):
         items = vet_case_service.list_cases(VET_SCOPED)
         self.assertIn("r1", {i.id for i in items})
 
-    def test_scoped_vet_with_two_districts_sees_both(self):
+    def test_legacy_vet_with_rows_in_two_districts_treats_the_first_as_primary(self):
+        # PHASE 1 (item 7): a vet now registers exactly ONE primary district
+        # at signup -- there is no longer any API path that gives a vet
+        # `vet_service_areas` rows in two different districts. This can
+        # still happen at the data layer (e.g. a pre-Phase-1 account, or
+        # direct test seeding via the legacy set_vet_districts helper used
+        # throughout this file), so this documents the resulting, now
+        # intentional behaviour: geo_service.get_primary_district treats
+        # only the first (alphabetically) district as authoritative --
+        # cases in that district are visible, cases in the second district
+        # are now excluded (per item 8, "outside district: exclude") since
+        # that district IS covered, by this very account, just not as its
+        # registered primary.
         geo_service.set_vet_districts(VET_SCOPED, [DISTRICT_A, DISTRICT_B])
+        self.assertEqual(geo_service.get_primary_district("VETERINARIAN", VET_SCOPED), DISTRICT_A)
         _seed_case(self.fake, "r1", LOC_A)
         _seed_case(self.fake, "r2", LOC_B)
         ids = {i.id for i in vet_case_service.list_cases(VET_SCOPED)}
         self.assertIn("r1", ids)
-        self.assertIn("r2", ids)
+        self.assertNotIn("r2", ids)
 
 
 class OfficialJurisdictionTestCase(_GeoTestCase):

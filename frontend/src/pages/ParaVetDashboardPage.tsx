@@ -10,7 +10,8 @@ import EmptyState from '../components/EmptyState'
 import Icon from '../components/Icon'
 import PageHeader from '../components/PageHeader'
 import UrgencyBadge from '../components/UrgencyBadge'
-import type { DistrictAssignment, VetCaseListItem } from '../types'
+import { useAuth } from '../context/AuthContext'
+import type { VetCaseListItem } from '../types'
 import { STATUS_BADGE_TONE, statusLabel } from '../utils/caseStatus'
 
 function formatDate(iso: string): string {
@@ -56,21 +57,29 @@ function CaseCard({ item }: { item: VetCaseListItem }) {
  * a case and adds field-visit notes, not claim/resolve decisions. */
 export default function ParaVetDashboardPage() {
   const { t } = useTranslation()
+  const { profile } = useAuth()
   const [cases, setCases] = useState<VetCaseListItem[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [myDistricts, setMyDistricts] = useState<string[] | null>(null)
 
   useEffect(() => {
+    // PHASE 1 fix (item 2, "missing loading cleanup"): guard against a late
+    // response after unmount/navigation.
+    let cancelled = false
     apiClient
       .get<VetCaseListItem[]>('/para-vet/cases')
-      .then(setCases)
-      .catch(() => setError(t('paraVetDashboard.loadError')))
-      .finally(() => setLoading(false))
-    apiClient
-      .get<DistrictAssignment>('/para-vet/service-areas')
-      .then((assignment) => setMyDistricts(assignment.districts))
-      .catch(() => setMyDistricts(null))
+      .then((list) => {
+        if (!cancelled) setCases(list)
+      })
+      .catch(() => {
+        if (!cancelled) setError(t('paraVetDashboard.loadError'))
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -81,14 +90,16 @@ export default function ParaVetDashboardPage() {
     <div className="page">
       <PageHeader title={t('paraVetDashboard.heading')} description={t('paraVetDashboard.description')} />
 
-      {myDistricts && (
-        <p className="section-hint">
-          {myDistricts.length === 0
-            ? t('paraVetDashboard.showingEveryDistrict')
-            : t('paraVetDashboard.showingDistricts', { districts: myDistricts.join(', ') })}{' '}
-          <Link to="/profile">{t('paraVetDashboard.editServiceAreas')}</Link>
-        </p>
-      )}
+      {/* PHASE 1 (item 3): coverage is registered once at signup, shown
+          read-only from `profile` — no fetch, no edit link. */}
+      <p className="section-hint">
+        {profile?.primary_district
+          ? t('paraVetDashboard.showingDistrict', {
+              district: profile.primary_district,
+              villages: profile.service_areas.join(', '),
+            })
+          : t('paraVetDashboard.showingEveryDistrict')}
+      </p>
 
       {loading && <p className="loading-text">{t('common.loading')}</p>}
       {error && <Alert variant="error">{error}</Alert>}

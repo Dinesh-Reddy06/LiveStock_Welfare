@@ -3,9 +3,15 @@ Response/request models for Phase 6: Smart Geographic Routing & Jurisdiction
 Management. District-based only -- see app/services/geo_service.py for why
 (coordinates on `locations` are currently unpopulated).
 
-Both a veterinarian's service areas and an official's jurisdiction are the
-same underlying shape (a set of district names), so they share one model
-rather than two near-identical ones.
+PHASE 1 (2026): `DistrictAssignment` backed the old, editable
+GET/PUT /vet/service-areas, /para-vet/service-areas and
+/official/jurisdictions endpoints. Those endpoints were removed under the
+new "prototype location rule" (a vet/para-vet's primary district + service
+areas, and an official's single jurisdiction district, are captured once at
+registration and are display-only afterward -- see ProfileCreate and
+Profile.primary_district/service_areas in app/models/profile.py). This model
+is kept only in case a future phase needs a read-only echo of the same
+shape; nothing currently constructs it.
 """
 from typing import List
 

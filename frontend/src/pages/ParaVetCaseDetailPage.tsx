@@ -14,6 +14,7 @@ import MediaGallery from '../components/MediaGallery'
 import UrgencyBadge from '../components/UrgencyBadge'
 import type { FieldVisitNoteInput, HealthReportDetail } from '../types'
 import { STATUS_BADGE_TONE, statusLabel } from '../utils/caseStatus'
+import { symptomLabel } from '../utils/symptomLabels'
 
 /** A para-veterinary worker's read/support view of a single case (MAJOR
  * PHASE 1, section A): the same shared GET /health-reports/{id} data as the
@@ -46,22 +47,33 @@ export default function ParaVetCaseDetailPage() {
   const [firstAidGiven, setFirstAidGiven] = useState(false)
   const [firstAidDetails, setFirstAidDetails] = useState('')
   const [firstAidDate, setFirstAidDate] = useState('')
+  // PHASE 1 (item 9): third structured intervention category.
+  const [otherTreatmentGiven, setOtherTreatmentGiven] = useState(false)
+  const [otherTreatmentDetails, setOtherTreatmentDetails] = useState('')
+  const [otherTreatmentDate, setOtherTreatmentDate] = useState('')
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (cancelled?: () => boolean) => {
     if (!reportId) return
     try {
       const loaded = await apiClient.get<HealthReportDetail>(`/health-reports/${reportId}`)
+      if (cancelled?.()) return
       setDetail(loaded)
       setError(null)
     } catch {
+      if (cancelled?.()) return
       setError(t('paraVetCaseDetail.loadError'))
     } finally {
-      setLoading(false)
+      if (!cancelled?.()) setLoading(false)
     }
   }, [reportId, t])
 
   useEffect(() => {
-    void load()
+    // PHASE 1 fix (item 2, "missing loading cleanup").
+    let cancelled = false
+    void load(() => cancelled)
+    return () => {
+      cancelled = true
+    }
   }, [load])
 
   async function handleAddNote(e: FormEvent) {
@@ -76,6 +88,10 @@ export default function ParaVetCaseDetailPage() {
       setActionError(t('paraVetCaseDetail.firstAidDetailsRequired'))
       return
     }
+    if (otherTreatmentGiven && !otherTreatmentDetails.trim()) {
+      setActionError(t('paraVetCaseDetail.otherTreatmentDetailsRequired'))
+      return
+    }
     setSubmittingNote(true)
     try {
       const payload: FieldVisitNoteInput = {
@@ -87,6 +103,9 @@ export default function ParaVetCaseDetailPage() {
         first_aid_given: firstAidGiven,
         first_aid_details: firstAidGiven ? firstAidDetails.trim() : null,
         first_aid_date: firstAidGiven ? firstAidDate || null : null,
+        other_treatment_given: otherTreatmentGiven,
+        other_treatment_details: otherTreatmentGiven ? otherTreatmentDetails.trim() : null,
+        other_treatment_date: otherTreatmentGiven ? otherTreatmentDate || null : null,
       }
       const updated = await apiClient.post<HealthReportDetail>(`/para-vet/cases/${reportId}/field-visit`, payload)
       setDetail(updated)
@@ -98,6 +117,9 @@ export default function ParaVetCaseDetailPage() {
       setFirstAidGiven(false)
       setFirstAidDetails('')
       setFirstAidDate('')
+      setOtherTreatmentGiven(false)
+      setOtherTreatmentDetails('')
+      setOtherTreatmentDate('')
     } catch (err) {
       setActionError(err instanceof ApiError ? String(err.detail ?? err.message) : t('paraVetCaseDetail.saveNoteFailed'))
     } finally {
@@ -176,7 +198,10 @@ export default function ParaVetCaseDetailPage() {
         </h2>
         <p className="section-hint">
           {t('paraVetCaseDetail.symptomsReported', {
-            symptoms: detail.symptoms.length > 0 ? detail.symptoms.join(', ') : t('paraVetCaseDetail.noSymptomsRecorded'),
+            symptoms:
+              detail.symptoms.length > 0
+                ? detail.symptoms.map((code) => symptomLabel(t, code)).join(', ')
+                : t('paraVetCaseDetail.noSymptomsRecorded'),
           })}
         </p>
         {detail.condition_trend && (
@@ -260,6 +285,39 @@ export default function ParaVetCaseDetailPage() {
                 <label>
                   {t('paraVetCaseDetail.firstAidDateLabel')}
                   <input type="date" value={firstAidDate} onChange={(e) => setFirstAidDate(e.target.value)} />
+                </label>
+              </div>
+            )}
+          </div>
+
+          {/* PHASE 1 (item 9): third structured intervention category,
+              independent of vaccination/first-aid above. */}
+          <div className="form-section-divider">
+            <label className="checkbox-field">
+              <input
+                type="checkbox"
+                checked={otherTreatmentGiven}
+                onChange={(e) => setOtherTreatmentGiven(e.target.checked)}
+              />
+              {t('paraVetCaseDetail.otherTreatmentGiven')}
+            </label>
+            {otherTreatmentGiven && (
+              <div className="form-row">
+                <label>
+                  {t('paraVetCaseDetail.otherTreatmentDetailsLabel')}
+                  <input
+                    value={otherTreatmentDetails}
+                    onChange={(e) => setOtherTreatmentDetails(e.target.value)}
+                    required
+                  />
+                </label>
+                <label>
+                  {t('paraVetCaseDetail.otherTreatmentDateLabel')}
+                  <input
+                    type="date"
+                    value={otherTreatmentDate}
+                    onChange={(e) => setOtherTreatmentDate(e.target.value)}
+                  />
                 </label>
               </div>
             )}

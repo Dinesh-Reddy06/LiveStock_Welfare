@@ -7,11 +7,13 @@ import AlertComponent from '../components/Alert'
 import BarList from '../components/BarList'
 import Card from '../components/Card'
 import EmptyState from '../components/EmptyState'
+import EnvironmentalContextCard from '../components/EnvironmentalContextCard'
 import Icon from '../components/Icon'
 import PageHeader from '../components/PageHeader'
 import TimeSeriesChart from '../components/TimeSeriesChart'
 import { URGENCY_COLOR } from '../components/UrgencyBadge'
 import type { TrendsData } from '../types'
+import { symptomLabel } from '../utils/symptomLabels'
 
 const SEVERITY_COLOR: Record<string, string> = {
   ...URGENCY_COLOR,
@@ -122,9 +124,26 @@ export default function OfficialTrendsPage() {
             {trends.top_symptoms.length === 0 ? (
               <p className="section-hint">{t('officialTrends.noSymptomsWindow')}</p>
             ) : (
-              <BarList items={trends.top_symptoms.map((s) => ({ key: s.code, label: s.code, value: s.count }))} />
+              <BarList
+                items={trends.top_symptoms.map((s) => ({ key: s.code, label: symptomLabel(t, s.code), value: s.count }))}
+              />
             )}
           </Card>
+
+          {/* FINAL REMAINING FIXES pass, feature change: weather moved here
+              from a standalone Farmer-facing card (removed — see
+              FarmerDashboard.tsx) to where the problem statement actually
+              asks for it: as surveillance/decision-support context sitting
+              alongside disease/report trends, not a decorative widget. Its
+              own endpoint (/official/trends/weather) and this component's
+              existing independent fetch/loading/error handling mean a
+              slow or unreachable weather provider can only ever affect this
+              one card — every chart above and below it already rendered
+              from /official/trends by the time this resolves. */}
+          <EnvironmentalContextCard
+            endpoint="/official/trends/weather"
+            disclaimerKey="weather.surveillanceDisclaimer"
+          />
 
           <Card>
             <h2 className="section-heading">

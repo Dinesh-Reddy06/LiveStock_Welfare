@@ -98,6 +98,18 @@ def create_escalation(report_id: str, vet_id: str, payload: CaseEscalationCreate
             f"Case escalated in {district}",
             payload.reason,
             related_report_id=report_id,
+            # FINAL REMAINING FIXES pass (issue #3): only the TITLE gets a
+            # key here -- `district` is safe to interpolate, but the
+            # message is `payload.reason`, the escalating vet's own
+            # free-text words. There is no sensible way to "translate" a
+            # specific person's own sentence with a template key, so it's
+            # deliberately left as message_key=None -- the frontend then
+            # falls back to rendering it exactly as-is, same as before this
+            # pass, which is the CORRECT handling for authored text, not a
+            # gap. Never changes escalation logic itself (who can escalate,
+            # when, or district resolution) -- only what's passed here.
+            title_key="notifications.messages.caseEscalated.title",
+            params={"district": district},
         )
     except Exception:  # noqa: BLE001 - notifications are best-effort, see notification_service docstring
         logger.warning("Failed to notify officials of escalation for report %s", report_id, exc_info=True)
@@ -217,6 +229,12 @@ def update_escalation_status(
             f"Your escalation is now {payload.status}."
             + (f" {payload.resolution_notes}" if payload.resolution_notes else ""),
             related_report_id=detail.escalation.report_id,
+            # FINAL REMAINING FIXES pass (issue #3): title has no dynamic
+            # content, so it gets a full key. The message can carry the
+            # official's own free-text resolution_notes appended -- same
+            # reasoning as create_escalation above, message_key is
+            # deliberately left unset so it falls back to the raw text.
+            title_key="notifications.messages.escalationStatusUpdated.title",
         )
     except Exception:  # noqa: BLE001 - notifications are best-effort, see notification_service docstring
         logger.warning("Failed to notify vet of escalation status change %s", escalation_id, exc_info=True)

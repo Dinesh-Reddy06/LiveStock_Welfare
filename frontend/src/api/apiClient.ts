@@ -58,4 +58,32 @@ export const apiClient = {
     formData.append('file', file)
     return request<T>(path, { method: 'POST', body: formData })
   },
+  // PHASE 2 (2026), item 2/3: a verification document upload also carries a
+  // `document_type` form field alongside the file, matching
+  // POST /profiles/me/documents's `document_type: str = Form(...)` param.
+  uploadFileWithFields: <T>(path: string, file: File, fields: Record<string, string>) => {
+    const formData = new FormData()
+    for (const [key, value] of Object.entries(fields)) formData.append(key, value)
+    formData.append('file', file)
+    return request<T>(path, { method: 'POST', body: formData })
+  },
+  // PHASE 2 (2026), item 7: the admin document viewer needs the actual file
+  // bytes (never a public URL — see verification_service.py), fetched
+  // through the same bearer-token auth as every other call and handed back
+  // as a Blob the caller can open via URL.createObjectURL(). Bypasses
+  // request() above because that function always tries to parse a JSON or
+  // text body, which would corrupt binary content.
+  getBlob: async (path: string): Promise<Blob> => {
+    const res = await fetch(`${API_BASE_URL}${path}`, { headers: await authHeader() })
+    if (!res.ok) {
+      let detail: unknown = res.statusText
+      try {
+        detail = await res.json()
+      } catch {
+        // response wasn't JSON — keep statusText
+      }
+      throw new ApiError(res.status, detail)
+    }
+    return res.blob()
+  },
 }

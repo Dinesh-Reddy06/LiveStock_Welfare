@@ -4,7 +4,6 @@ import { useTranslation } from 'react-i18next'
 
 import { apiClient } from '../api/apiClient'
 import Card from '../components/Card'
-import FarmerWeatherCard from '../components/FarmerWeatherCard'
 import Icon from '../components/Icon'
 import StatCard from '../components/StatCard'
 import { useAuth } from '../context/AuthContext'
@@ -72,8 +71,6 @@ export default function FarmerDashboard() {
           </Link>
         </Card>
       </div>
-
-      <FarmerWeatherCard />
 
       <div className="stat-card-grid">
         <StatCard

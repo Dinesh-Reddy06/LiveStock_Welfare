@@ -4,7 +4,6 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.auth.dependencies import AuthenticatedUser, require_role
 from app.models.escalation import CaseEscalationDetail, CaseEscalationListItem, CaseEscalationStatusUpdate, ESCALATION_STATUSES
-from app.models.geo import DistrictAssignment
 from app.models.surveillance import (
     ALERT_STATUSES,
     AlertDetail,
@@ -15,19 +14,14 @@ from app.models.surveillance import (
     TrendsData,
 )
 from app.models.weather import WeatherContext
-from app.services import escalation_service, geo_service, official_service, weather_service
+from app.services import escalation_service, official_service, weather_service
 from app.services.escalation_service import EscalationError
-from app.services.geo_service import GeoError
 from app.services.official_service import OfficialError
 
 router = APIRouter(prefix="/official", tags=["official"])
 
-# Separate router (different path prefix, same role guard) for an
-# official's own jurisdiction configuration — see geo_service.py.
-jurisdictions_router = APIRouter(prefix="/official/jurisdictions", tags=["official"])
-
 # MAJOR PHASE 1, section G: an official's case-escalation queue — same role
-# guard, own path prefix, same pattern as jurisdictions_router above.
+# guard, own path prefix as the rest of this router.
 escalations_router = APIRouter(prefix="/official/escalations", tags=["official"])
 
 # Community-level surveillance data is for the Official/Public Health role
@@ -35,9 +29,11 @@ escalations_router = APIRouter(prefix="/official/escalations", tags=["official"]
 # must not see this. Enforced here (backend), not just by hiding UI links.
 _OFFICIAL_ROLE = ("OFFICIAL",)
 
+_NO_SAVED_LOCATION_MESSAGE = "Set a saved location on your profile to see environmental context here."
+
 
 @router.get("/dashboard", response_model=DashboardSummary)
-async def get_dashboard(current: AuthenticatedUser = Depends(require_role(*_OFFICIAL_ROLE))) -> DashboardSummary:
+def get_dashboard(current: AuthenticatedUser = Depends(require_role(*_OFFICIAL_ROLE))) -> DashboardSummary:
     # Scoped to the caller's jurisdiction districts (see
     # official_service._jurisdiction_location_ids) — an official assigned
     # to District A never sees District B's counts, alerts, or cases.
@@ -45,7 +41,7 @@ async def get_dashboard(current: AuthenticatedUser = Depends(require_role(*_OFFI
 
 
 @router.get("/alerts", response_model=List[AlertListItem])
-async def list_alerts(
+def list_alerts(
     status: Optional[str] = Query(default=None, description=f"Filter by one of {ALERT_STATUSES}"),
     current: AuthenticatedUser = Depends(require_role(*_OFFICIAL_ROLE)),
 ) -> List[AlertListItem]:
@@ -53,7 +49,7 @@ async def list_alerts(
 
 
 @router.post("/alerts/recompute", response_model=List[AlertListItem])
-async def recompute_alerts(current: AuthenticatedUser = Depends(require_role(*_OFFICIAL_ROLE))) -> List[AlertListItem]:
+def recompute_alerts(current: AuthenticatedUser = Depends(require_role(*_OFFICIAL_ROLE))) -> List[AlertListItem]:
     """Manually re-run the early-warning engine across every location with
     recent activity. Normally alerts refresh automatically as new reports
     come in (see health_report_service.submit_health_report) — this exists
@@ -64,7 +60,7 @@ async def recompute_alerts(current: AuthenticatedUser = Depends(require_role(*_O
 
 
 @router.get("/alerts/{alert_id}", response_model=AlertDetail)
-async def get_alert(
+def get_alert(
     alert_id: str, current: AuthenticatedUser = Depends(require_role(*_OFFICIAL_ROLE))
 ) -> AlertDetail:
     try:
@@ -95,11 +91,11 @@ async def get_alert_weather(
         return WeatherContext(
             location_id="", weather=None, advisories=[], unavailable_reason=weather_service.UNAVAILABLE_MESSAGE
         )
-    return weather_service.get_weather_context(detail.location.id)
+    return await weather_service.get_weather_context_async(detail.location.id)
 
 
 @router.put("/alerts/{alert_id}/status", response_model=AlertDetail)
-async def update_alert_status(
+def update_alert_status(
     alert_id: str,
     payload: AlertStatusUpdate,
     current: AuthenticatedUser = Depends(require_role(*_OFFICIAL_ROLE)),
@@ -111,12 +107,38 @@ async def update_alert_status(
 
 
 @router.get("/trends", response_model=TrendsData)
-async def get_trends(current: AuthenticatedUser = Depends(require_role(*_OFFICIAL_ROLE))) -> TrendsData:
+def get_trends(current: AuthenticatedUser = Depends(require_role(*_OFFICIAL_ROLE))) -> TrendsData:
     return official_service.get_trends(current.user_id)
 
 
+@router.get("/trends/weather", response_model=WeatherContext)
+async def get_trends_weather(current: AuthenticatedUser = Depends(require_role(*_OFFICIAL_ROLE))) -> WeatherContext:
+    """FINAL REMAINING FIXES pass, feature change: environmental context for
+    the Official Trends/Analytics page, presented alongside disease/report
+    trends rather than as a standalone farmer-facing weather widget (see
+    frontend/src/pages/OfficialTrendsPage.tsx and the removed
+    FarmerWeatherCard). The Trends page is an aggregate over the official's
+    whole jurisdiction, not one report/alert's location, so this resolves
+    weather for the official's OWN registered location (`profile.location_id`
+    -- every role registers one real address at signup, same field
+    `GET /profiles/me/weather` already uses for farmers) as a reasonable,
+    genuinely-available anchor point, rather than inventing a fake
+    "jurisdiction-wide" location that doesn't exist as a single point.
+    Self-service by construction (always the CALLER's own location), so
+    `require_role` is the whole authorization check. Fetched on its own
+    endpoint -- same pattern as every other weather endpoint in this backend
+    -- so a slow/unavailable provider can never delay or block the rest of
+    the Trends page."""
+    location_id = current.profile.location_id
+    if not location_id:
+        return WeatherContext(
+            location_id="", weather=None, advisories=[], unavailable_reason=_NO_SAVED_LOCATION_MESSAGE
+        )
+    return await weather_service.get_weather_context_async(location_id)
+
+
 @router.get("/geospatial-risk", response_model=GeospatialRiskData)
-async def get_geospatial_risk(
+def get_geospatial_risk(
     current: AuthenticatedUser = Depends(require_role(*_OFFICIAL_ROLE)),
 ) -> GeospatialRiskData:
     """req #17: village/block/district risk ranking from real report/alert
@@ -126,7 +148,7 @@ async def get_geospatial_risk(
 
 
 @escalations_router.get("", response_model=List[CaseEscalationListItem])
-async def list_escalations(
+def list_escalations(
     status: Optional[str] = Query(default=None, description=f"Filter by one of {ESCALATION_STATUSES}"),
     current: AuthenticatedUser = Depends(require_role(*_OFFICIAL_ROLE)),
 ) -> List[CaseEscalationListItem]:
@@ -137,7 +159,7 @@ async def list_escalations(
 
 
 @escalations_router.get("/{escalation_id}", response_model=CaseEscalationDetail)
-async def get_escalation(
+def get_escalation(
     escalation_id: str, current: AuthenticatedUser = Depends(require_role(*_OFFICIAL_ROLE))
 ) -> CaseEscalationDetail:
     try:
@@ -147,7 +169,7 @@ async def get_escalation(
 
 
 @escalations_router.put("/{escalation_id}/status", response_model=CaseEscalationDetail)
-async def update_escalation_status(
+def update_escalation_status(
     escalation_id: str,
     payload: CaseEscalationStatusUpdate,
     current: AuthenticatedUser = Depends(require_role(*_OFFICIAL_ROLE)),
@@ -157,21 +179,9 @@ async def update_escalation_status(
     except EscalationError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
-
-@jurisdictions_router.get("", response_model=DistrictAssignment)
-async def get_my_jurisdiction(current: AuthenticatedUser = Depends(require_role(*_OFFICIAL_ROLE))) -> DistrictAssignment:
-    """The districts this official is responsible for. An empty list means
-    "unscoped" — see official_service's fallback rules."""
-    return DistrictAssignment(districts=geo_service.get_official_districts(current.user_id))
-
-
-@jurisdictions_router.put("", response_model=DistrictAssignment)
-async def set_my_jurisdiction(
-    payload: DistrictAssignment, current: AuthenticatedUser = Depends(require_role(*_OFFICIAL_ROLE))
-) -> DistrictAssignment:
-    """Replace-all: the full list of districts this official is now
-    responsible for."""
-    try:
-        return DistrictAssignment(districts=geo_service.set_official_districts(current.user_id, payload.districts))
-    except GeoError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+# PHASE 1 (item 3 & 10): the old GET/PUT /official/jurisdictions endpoints
+# were removed here. An official now registers exactly ONE jurisdiction
+# district (plus state, department, designation) once at signup, and it's
+# display-only afterward — already part of GET /profiles/me's response
+# (`Profile.primary_district`), so a separate fetch/edit surface is no
+# longer needed.

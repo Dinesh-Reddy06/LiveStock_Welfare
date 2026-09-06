@@ -1,4 +1,47 @@
-export type Role = 'FARMER' | 'VETERINARIAN' | 'OFFICIAL' | 'PARA_VET'
+export type Role = 'FARMER' | 'VETERINARIAN' | 'OFFICIAL' | 'PARA_VET' | 'ADMIN'
+
+// PHASE 2 (2026), items 4/5: FARMER and ADMIN are always "ACTIVE" (no
+// verification step, immediate access). VETERINARIAN/PARA_VET/OFFICIAL
+// start "PENDING" at signup and only an ADMIN can move them to "APPROVED"
+// or "REJECTED" — never self-service, never client-settable.
+export type VerificationStatus = 'ACTIVE' | 'PENDING' | 'APPROVED' | 'REJECTED'
+
+export const VERIFICATION_DOCUMENT_TYPES = [
+  'GOVERNMENT_ID',
+  'LICENSE_OR_REGISTRATION',
+  'APPOINTMENT_OR_EMPLOYMENT_PROOF',
+  'OTHER',
+] as const
+export type VerificationDocumentType = (typeof VERIFICATION_DOCUMENT_TYPES)[number]
+
+export interface VerificationDocument {
+  id: string
+  document_type: VerificationDocumentType
+  original_filename: string | null
+  uploaded_at: string
+}
+
+// PHASE 2 (2026), item 7: one row of the admin verification dashboard —
+// everything an admin needs to review a professional application.
+export interface ApplicationSummary {
+  profile_id: string
+  full_name: string
+  email: string | null
+  phone_number: string | null
+  role: Role
+  status: VerificationStatus
+  rejection_reason: string | null
+  address_district: string | null
+  address_state: string | null
+  primary_district: string | null
+  service_areas: string[]
+  department: string | null
+  designation: string | null
+  professional_id_number: string | null
+  documents: VerificationDocument[]
+  submitted_at: string | null
+  reviewed_at: string | null
+}
 
 // ---------------------------------------------------------------------------
 // FINAL BUG-FIX + REQUIREMENTS CORRECTION PASS (2026): a plain free-text
@@ -23,20 +66,39 @@ export interface Profile {
   // Internal id, kept only because a couple of endpoints (weather) still
   // key off it — never used to pick from a list of other users' locations.
   location_id: string | null
-  // The caller's own editable address — always present once signup is
-  // complete, prefilled on the profile form and fully editable there.
+  // PHASE 1 (item 3, "prototype location rule"): the caller's own address,
+  // set once at registration — display-only from here on, never editable
+  // again (see MyProfilePage, which no longer sends this back).
   address: LocationOption | null
   // Mandatory for every role as of this pass — still nullable in the
   // TypeScript type only to tolerate a profile row from before this change.
   phone_number: string | null
+  // PHASE 1 (items 7/9/10): registered once at signup, display-only.
+  // VETERINARIAN/PARA_VET: their one primary district + up to 5
+  // service-area villages. OFFICIAL: primary_district doubles as their
+  // single jurisdiction district; service_areas is always empty for them.
+  // All four are null/empty for FARMER, and for any account that predates
+  // this phase (the existing "unscoped, sees everything" fallback).
+  primary_district: string | null
+  service_areas: string[]
+  department: string | null
+  designation: string | null
+  professional_id_number: string | null
+  // PHASE 2 (2026), items 4/5: see VerificationStatus. Always "ACTIVE" for
+  // FARMER/ADMIN.
+  verification_status: VerificationStatus
+  rejection_reason: string | null
+  email: string | null
   created_at?: string
 }
 
+// PHASE 1 (item 3): address is no longer accepted here — a registered
+// address is set once at signup and is display-only afterward. Only name,
+// language and phone stay self-service (see AuthContext.updateProfile).
 export interface ProfileUpdateInput {
   full_name: string
   preferred_language: string
   phone_number: string
-  address: Address
 }
 
 export interface Symptom {
@@ -328,11 +390,13 @@ export interface TrendsData {
 // Phase 6: Smart Geographic Routing & Jurisdiction Management
 // ---------------------------------------------------------------------------
 
-// Shared shape for both a veterinarian's service areas (GET/PUT
-// /vet/service-areas) and an official's jurisdiction (GET/PUT
-// /official/jurisdictions) — district-based only, see geo_service.py.
-// An empty list means "unscoped": see the sees-everything fallback
-// documented on the backend for accounts that haven't configured this yet.
+// PHASE 1 (2026): backed the old, editable GET/PUT /vet/service-areas,
+// /para-vet/service-areas and /official/jurisdictions endpoints. Those were
+// removed under the "prototype location rule" — a vet/para-vet's primary
+// district + service areas, and an official's single jurisdiction district,
+// are now collected once at registration and shown read-only directly from
+// `Profile` (see `primary_district`/`service_areas` above). No longer used
+// by any request/response in this app; kept only for reference.
 export interface DistrictAssignment {
   districts: string[]
 }
@@ -346,6 +410,14 @@ export interface DistrictAssignment {
 // rather than implying this is necessarily live. All fields except
 // `observed_at` are optional because a real provider can legitimately
 // return a partial reading.
+// PHASE 1 (item 5): `source` says which tier of the required
+// exact -> district -> state/regional fallback chain this reading actually
+// came from. 'EXACT' (live or a stale-but-real past reading for this exact
+// location) is the normal case; 'DISTRICT'/'STATE' mean this location had
+// no reading of its own and a real, recent reading from a nearby location
+// was shown instead -- still genuine data, never fabricated, just coarser.
+export type WeatherSource = 'EXACT' | 'DISTRICT' | 'STATE'
+
 export interface WeatherSnapshot {
   location_id: string
   temperature_c: number | null
@@ -353,6 +425,7 @@ export interface WeatherSnapshot {
   rainfall_mm: number | null
   weather_condition: string | null
   observed_at: string
+  source: WeatherSource
 }
 
 // General livestock-care awareness, never a diagnosis -- see
@@ -568,6 +641,11 @@ export interface FieldVisitNoteInput {
   first_aid_given: boolean
   first_aid_details?: string | null
   first_aid_date?: string | null
+  // PHASE 1 (item 9): a third structured intervention category alongside
+  // vaccination and first-aid/bandaging-dressing above.
+  other_treatment_given: boolean
+  other_treatment_details?: string | null
+  other_treatment_date?: string | null
 }
 
 // ---------------------------------------------------------------------------
@@ -579,6 +657,8 @@ export type NotificationType = 'CASE_UPDATE' | 'ALERT' | 'TRIAGE_RESULT' | 'VACC
 export interface NotificationItem {
   id: string
   type: NotificationType
+  // Always the real, plain-English fallback text — see title_key/message_key
+  // below and NotificationBell.tsx's renderTitle/renderMessage.
   title: string
   message: string
   is_read: boolean
@@ -588,6 +668,18 @@ export interface NotificationItem {
   related_report_id: string | null
   related_alert_id: string | null
   created_at: string
+  // FINAL REMAINING FIXES pass (issue #3): an i18n key (under
+  // notifications.messages.* — see en/hi/te.json) plus the values to
+  // interpolate into it, so this notification's own title/message can be
+  // rendered through the same t() every other string in the app uses.
+  // Both null on notifications created before this pass, and on the
+  // handful of notification types that deliberately keep plain text (a
+  // person's own free-typed reason/notes can't be machine-translated) —
+  // NotificationBell.tsx falls back to the raw title/message above
+  // whenever either key is missing.
+  title_key: string | null
+  message_key: string | null
+  params: Record<string, string | number> | null
 }
 
 export interface UnreadCount {

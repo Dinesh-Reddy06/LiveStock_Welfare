@@ -10,7 +10,8 @@ import EmptyState from '../components/EmptyState'
 import Icon from '../components/Icon'
 import PageHeader from '../components/PageHeader'
 import UrgencyBadge from '../components/UrgencyBadge'
-import type { DistrictAssignment, HealthReportDetail, VetCaseListItem } from '../types'
+import { useAuth } from '../context/AuthContext'
+import type { HealthReportDetail, VetCaseListItem } from '../types'
 import { STATUS_BADGE_TONE, statusLabel } from '../utils/caseStatus'
 
 function formatDate(iso: string): string {
@@ -66,34 +67,34 @@ function CaseCard({ item, claimingId, onClaim }: CaseCardProps) {
  * a dedicated view, deliberately distinct from the farmer dashboard. */
 export default function VetDashboardPage() {
   const { t } = useTranslation()
+  const { profile } = useAuth()
   const [cases, setCases] = useState<VetCaseListItem[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [claimingId, setClaimingId] = useState<string | null>(null)
   const [claimError, setClaimError] = useState<string | null>(null)
-  // Phase 6: shown so it's clear at a glance whether this queue is scoped
-  // to specific districts or (an empty list) showing every district —
-  // null while still loading.
-  const [myDistricts, setMyDistricts] = useState<string[] | null>(null)
 
-  async function load() {
+  async function load(cancelled?: () => boolean) {
     setError(null)
     try {
       const list = await apiClient.get<VetCaseListItem[]>('/vet/cases')
+      if (cancelled?.()) return
       setCases(list)
     } catch {
+      if (cancelled?.()) return
       setError(t('vetDashboard.loadError'))
     } finally {
-      setLoading(false)
+      if (!cancelled?.()) setLoading(false)
     }
   }
 
   useEffect(() => {
-    void load()
-    apiClient
-      .get<DistrictAssignment>('/vet/service-areas')
-      .then((assignment) => setMyDistricts(assignment.districts))
-      .catch(() => setMyDistricts(null))
+    // PHASE 1 fix (item 2, "missing loading cleanup").
+    let cancelled = false
+    void load(() => cancelled)
+    return () => {
+      cancelled = true
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -122,14 +123,17 @@ export default function VetDashboardPage() {
     <div className="page">
       <PageHeader title={t('vetDashboard.heading')} description={t('vetDashboard.description')} />
 
-      {myDistricts && (
-        <p className="section-hint">
-          {myDistricts.length === 0
-            ? t('vetDashboard.showingEveryDistrict')
-            : t('vetDashboard.showingDistricts', { districts: myDistricts.join(', ') })}{' '}
-          <Link to="/profile">{t('vetDashboard.editServiceAreas')}</Link>
-        </p>
-      )}
+      {/* PHASE 1 (item 3): coverage is registered once at signup and shown
+          here read-only from `profile` directly — no separate fetch, no
+          edit link (see MyProfilePage for the full display). */}
+      <p className="section-hint">
+        {profile?.primary_district
+          ? t('vetDashboard.showingDistrict', {
+              district: profile.primary_district,
+              villages: profile.service_areas.join(', '),
+            })
+          : t('vetDashboard.showingEveryDistrict')}
+      </p>
 
       {loading && <p className="loading-text">{t('common.loading')}</p>}
       {error && <Alert variant="error">{error}</Alert>}

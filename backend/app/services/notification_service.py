@@ -20,7 +20,7 @@ Design:
     delivery is separate from in-app notification creation") — this module
     only ever writes to/reads from the `notifications` table.
 """
-from typing import Iterable, List, Optional
+from typing import Any, Dict, Iterable, List, Optional
 
 from app.core.supabase_client import get_supabase_admin
 from app.models.notification import NOTIFICATION_TYPES, NotificationOut
@@ -40,6 +40,14 @@ def create(
     message: str,
     related_report_id: Optional[str] = None,
     related_alert_id: Optional[str] = None,
+    # FINAL REMAINING FIXES pass (issue #3): optional i18n key + params
+    # (see app/models/notification.py's docstring for the full rationale).
+    # `title`/`message` stay required plain English -- the honest fallback
+    # for a caller that passes only a key the frontend doesn't recognize,
+    # and for every call site that doesn't pass these at all.
+    title_key: Optional[str] = None,
+    message_key: Optional[str] = None,
+    params: Optional[Dict[str, Any]] = None,
 ) -> None:
     """Create one notification for one recipient. Callers are expected to
     wrap this in their own try/except (see this module's docstring) — it
@@ -52,6 +60,9 @@ def create(
         "message": message,
         "related_report_id": related_report_id,
         "related_alert_id": related_alert_id,
+        "title_key": title_key,
+        "message_key": message_key,
+        "params": params,
     }
     get_supabase_admin().table("notifications").insert(row).execute()
 
@@ -63,13 +74,16 @@ def create_for_many(
     message: str,
     related_report_id: Optional[str] = None,
     related_alert_id: Optional[str] = None,
+    title_key: Optional[str] = None,
+    message_key: Optional[str] = None,
+    params: Optional[Dict[str, Any]] = None,
 ) -> None:
     """Same as `create`, fanned out to several already-resolved recipients
     (deduplicated) — e.g. every vet covering the district a new case came
     from. One notification row per recipient; there is no shared/broadcast
     row, so each recipient's read state is independent."""
     for uid in sorted(set(uid for uid in user_ids if uid)):
-        create(uid, notif_type, title, message, related_report_id, related_alert_id)
+        create(uid, notif_type, title, message, related_report_id, related_alert_id, title_key, message_key, params)
 
 
 def list_for_user(user_id: str, limit: int = 50) -> List[NotificationOut]:
