@@ -1,9 +1,11 @@
 # Backend — Livestock Health Surveillance API
 
-FastAPI backend for Milestone 1 (Farmer Health Report vertical slice). Talks
-to the existing Supabase Postgres database using the `service_role` key
-(RLS currently has no policies — see project README and the Phase 0/1
-discussion for why). Never exposes that key to the frontend.
+FastAPI backend for the full platform: farmer reporting, vet/para-vet case
+management, admin verification, and official community surveillance. Talks
+to the Supabase Postgres database using the `service_role` key. RLS is
+enabled with no policies (deliberate deny-all) on every table — nothing
+reaches them except this backend, which does its own role and jurisdiction
+checks. The `service_role` key is never exposed to the frontend.
 
 ## Setup
 
@@ -31,52 +33,127 @@ Visit `http://localhost:8000/docs` for interactive API docs, and
 
 ## Test
 
-The Triage Engine is pure Python with no external dependencies and is fully
-unit tested:
-
 ```bash
 pytest                      # or: python -m unittest discover -s tests -v
 ```
 
-The rest of the backend (routers, Supabase access) is exercised via the
-`/docs` UI or a tool like `curl`/Postman once a real Supabase Auth JWT is
-available — see the project README's demo flow for the expected
-signup → report → triage sequence. Automated integration tests against a
-live Supabase project are a good addition for a later milestone.
+436 tests. The triage and surveillance engines are pure Python with no
+external dependencies and are unit tested directly; everything else runs
+against an in-memory `FakeSupabase` (`tests/fake_supabase.py`) that
+exercises the real production service functions the routers call, just not
+the HTTP layer itself.
+
+Two test files are worth knowing about:
+
+- `test_individual_vs_community.py` guards the separation described in the
+  project README — a single household can never raise a community alert, no
+  matter how severe their own reports are.
+- `test_query_efficiency.py` asserts on the **number of Supabase round
+  trips** a request makes, not just on the values it returns, so a
+  reintroduced N+1 fails a test rather than only showing up as a slow demo.
+
+Automated integration tests against a live Supabase project are still a
+good addition for a later milestone.
 
 ## Module layout
 
 ```
 app/
-  core/       config (env vars) + the Supabase admin client
+  core/       config (env vars), the Supabase admin client, the in-process
+              TTL cache, and the parallel-read helper
   auth/       JWT verification -> AuthenticatedUser, role-based dependencies
+  data/       india_admin.json — canonical states/districts/centroids/aliases
   models/     Pydantic request/response schemas
-  services/   triage_engine.py (pure logic) + surveillance_engine.py (pure
-              logic) + Supabase data access
+  services/   triage_engine.py and surveillance_engine.py (pure logic),
+              location_reference.py (pure normalization), plus the Supabase
+              data-access services
   routers/    HTTP endpoints, thin — delegate to services/
 ```
 
-Roles: `FARMER`, `VETERINARIAN`, `PARA_VET`, `OFFICIAL` (see
-`app/models/profile.VALID_ROLES`). A prior `FIELD_WORKER` role was fully
-removed — code, DB role constraint (migration `drop_field_worker_role`),
-and every reference/seed script — and must not be reintroduced.
+Roles: `FARMER`, `VETERINARIAN`, `PARA_VET`, `OFFICIAL`, `ADMIN` (see
+`app/models/profile.VALID_ROLES`). `ADMIN` is never selectable at signup and
+is provisioned directly at the database level. A prior `FIELD_WORKER` role
+was fully removed — code, DB role constraint (migration
+`drop_field_worker_role`), and every reference/seed script — and must not be
+reintroduced.
+
+## Request cost
+
+Two Supabase round trips used to run on *every* authenticated request before
+that request's own queries: verifying the token, and loading the caller's
+profile. Both are now served from `app/core/cache.py`, an in-process TTL
+cache. The token entry is additionally bounded by the JWT's own `exp`, so a
+cached identity can never outlive its token; the `exp` is read without
+verifying the signature, and is only ever used to *shorten* a TTL.
+
+Auth dependencies are declared as plain `def`, not `async def`, so FastAPI
+runs them in the threadpool — the Supabase client is synchronous and
+blocking, and calling it from the event loop stalled every concurrent
+request. Both halves of that fix must stay.
+
+Official endpoints push jurisdiction scoping into SQL (`_scoped`) rather
+than fetching whole tables and filtering in Python, and independent reads
+run concurrently via `app/core/parallel.gather` (reads only).
 
 ## Address / location model
 
-Every address a user enters (signup, profile edit, an animal/herd/report's
-location) is free-text (`village`/`block`/`district`/`state` — see
-`app/models/reference.AddressInput`), never a dropdown built from another
-user's saved data. The backend resolves it to a `locations` row via
-`app/services/geo_service.get_or_create_location` — an exact-text-match
-lookup that reuses a row when the address genuinely matches one already on
-file (needed for the Community Surveillance engine's clustering), or
-inserts a new one otherwise. A caller is only ever re-pointed at a row;
-saving a new address never mutates the row they used to point at, so
-changing a profile's address can never retroactively change a past
-report's location or another record that happens to share a row. Phone
-number and address are mandatory on signup for every role
-(`ProfileCreate`); a profile created before this requirement (e.g. a
-developer's own early test account) is left as-is until it is next edited.
+Every address a user enters (signup, an animal/herd/report's location) is
+entered by that user — never chosen from a dropdown built from other users'
+saved data. State and district come from dependent dropdowns backed by the
+canonical reference snapshot (`GET /reference/admin-areas`); the village is
+free text.
+
+The backend resolves an address to a `locations` row via
+`app/services/geo_service.get_or_create_location`, which **canonicalizes
+first, then matches**: state and district are resolved against
+`app/data/india_admin.json` (exact → casefolded → squashed → alias), the
+query is narrowed by the canonical state/district in SQL, and the match is
+made on a normalized `dedupe_key`. This is what stops `nellore`, `Nellore `
+and `NELLORE` from becoming three separate villages and fragmenting a real
+cluster — which was a live bug before this pass.
+
+A `uq_locations_normalized` constraint enforces it at the database level. It
+was added only *after* the existing rows were canonicalized and duplicates
+merged, with a pre-merge snapshot of every absorbed row kept in
+`locations_merge_audit`.
+
+Duplicate locations are never merged by similarity heuristic. A merge
+requires canonical/reference/geographic evidence or an explicit
+administrative correction — village names that merely look alike may well be
+different places.
+
+A caller is only ever re-pointed at a row; saving a new address never
+mutates the row they used to point at, so changing a profile's address can
+never retroactively change a past report's location or another record that
+happens to share a row. Phone number and address are mandatory on signup for
+every role (`ProfileCreate`).
+
+Coverage tables (`vet_service_areas.district`, `official_jurisdictions.district`)
+are canonicalized on registration for the same reason: a jurisdiction stored
+as `nellore` against locations stored as `Nellore` would silently show that
+official zero cases.
+
+## Weather
+
+`weather_service.py` fetches from Open-Meteo (no API key needed) and caches
+readings in `weather_observations`. It is best-effort by construction: every
+external call and every write is wrapped, so a failure here can only ever
+produce `None`/omitted fields and can never block reporting, triage,
+veterinary assistance, or surveillance.
+
+Two consumer shapes, matching the two UI surfaces:
+
+- `get_weather_context(location_id)` — one location's current reading plus
+  advisories and health risks. Backs the farmer dashboard.
+- `summarize_environment_history(rows, window_days, ...)` — a **pure**
+  function turning stored observations into `EnvironmentalTrends` for the
+  official Trends page. It omits days with no reading rather than emitting
+  them as zero, reports rainfall as the largest single reading rather than a
+  sum, and carries observation/location counts so coverage can be stated
+  instead of implied.
+
+Weather never feeds the triage or surveillance engines. That is asserted by
+a test, not just by convention.
 
 ## Diagnostic centers / labs
 

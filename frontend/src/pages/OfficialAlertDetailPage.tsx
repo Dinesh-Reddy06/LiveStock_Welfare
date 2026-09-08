@@ -1,16 +1,16 @@
-import { type ChangeEvent, useCallback, useEffect, useState } from 'react'
+import { type ChangeEvent, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 
-import { apiClient, ApiError } from '../api/apiClient'
+import { ApiError } from '../api/apiClient'
+import { useOfficialAlertDetail, useUpdateAlertStatus } from '../api/hooks'
 import Alert from '../components/Alert'
 import { Badge } from '../components/Badge'
 import Card from '../components/Card'
-import EnvironmentalContextCard from '../components/EnvironmentalContextCard'
 import Icon from '../components/Icon'
 import RiskBadge from '../components/RiskBadge'
 import UrgencyBadge from '../components/UrgencyBadge'
-import type { AlertDetail, AlertStatus, TriageLevel } from '../types'
+import type { AlertStatus, TriageLevel } from '../types'
 import { ALERT_STATUS_TONE, ALERT_TYPE_ICON, alertStatusLabel, alertTypeLabel, formatDateTime } from '../utils/alertMeta'
 
 const STATUS_OPTIONS: AlertStatus[] = ['ACTIVE', 'INVESTIGATING', 'RESOLVED']
@@ -25,41 +25,28 @@ export default function OfficialAlertDetailPage() {
   const { t } = useTranslation()
   const { alertId } = useParams<{ alertId: string }>()
 
-  const [detail, setDetail] = useState<AlertDetail | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-  const [updatingStatus, setUpdatingStatus] = useState(false)
+  const { data: detail, isPending, isError } = useOfficialAlertDetail(alertId)
+  const updateStatus = useUpdateAlertStatus()
   const [statusError, setStatusError] = useState<string | null>(null)
 
-  const load = useCallback(async () => {
-    if (!alertId) return
-    try {
-      const loaded = await apiClient.get<AlertDetail>(`/official/alerts/${alertId}`)
-      setDetail(loaded)
-      setError(null)
-    } catch {
-      setError(t('officialAlertDetail.loadError'))
-    } finally {
-      setLoading(false)
-    }
-  }, [alertId, t])
-
-  useEffect(() => {
-    void load()
-  }, [load])
+  const loading = isPending
+  const error = isError ? t('officialAlertDetail.loadError') : null
+  const updatingStatus = updateStatus.isPending
 
   async function handleStatusChange(e: ChangeEvent<HTMLSelectElement>) {
     if (!alertId) return
     const status = e.target.value as AlertStatus
     setStatusError(null)
-    setUpdatingStatus(true)
     try {
-      const updated = await apiClient.put<AlertDetail>(`/official/alerts/${alertId}/status`, { status })
-      setDetail(updated)
+      // Writes the updated alert straight into this page's cache entry and
+      // refreshes the alert lists — no reload of either.
+      await updateStatus.mutateAsync({ alertId, status })
     } catch (err) {
-      setStatusError(err instanceof ApiError ? String(err.detail ?? err.message) : t('officialAlertDetail.statusUpdateFailed'))
-    } finally {
-      setUpdatingStatus(false)
+      setStatusError(
+        err instanceof ApiError
+          ? String(err.detail ?? err.message)
+          : t('officialAlertDetail.statusUpdateFailed'),
+      )
     }
   }
 
@@ -67,7 +54,7 @@ export default function OfficialAlertDetailPage() {
   if (error || !detail) return <Alert variant="error">{error ?? t('officialAlertDetail.notFound')}</Alert>
 
   return (
-    <div className="page page-narrow">
+    <div className="page page-detail">
       <div>
         <Link to="/official/alerts" className="icon-link">
           <Icon name="arrowLeft" size={14} />
@@ -127,7 +114,16 @@ export default function OfficialAlertDetailPage() {
         </div>
       </Card>
 
-      <EnvironmentalContextCard endpoint={`/official/alerts/${detail.id}/weather`} />
+      {/* No weather here. Under the final weather rule, the official
+          experience shows environmental data in exactly one place — as
+          TRENDS on the Trends & Analytics page, where it can be read against
+          the disease and symptom trends over the same window. A single
+          current reading on one alert added atmosphere but no decision
+          support, and sitting beside a community risk score it invited
+          exactly the causal reading this system is careful never to make:
+          weather does not feed the surveillance engine. The backend
+          capability is untouched — the per-alert weather endpoint still
+          exists — so this can come back later if a real need appears. */}
 
       <Card>
         <h2 className="section-heading">

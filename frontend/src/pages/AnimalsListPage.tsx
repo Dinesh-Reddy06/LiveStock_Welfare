@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 
-import { apiClient } from '../api/apiClient'
+import { useAnimals, useDeleteAnimal } from '../api/hooks'
 import Alert from '../components/Alert'
 import { AnimalTypeBadge } from '../components/Badge'
 import EmptyState from '../components/EmptyState'
@@ -26,28 +26,17 @@ function describeAge(animal: Animal, t: TFunction): string {
 
 export default function AnimalsListPage() {
   const { t } = useTranslation()
-  const [animals, setAnimals] = useState<Animal[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-  const [deletingId, setDeletingId] = useState<string | null>(null)
+  // Cached: coming back to this list from an animal's history or edit form
+  // renders instantly and issues no request inside the stale window.
+  const { data: animals = [], isPending, isError } = useAnimals()
+  const deleteAnimal = useDeleteAnimal()
+  const [deleteError, setDeleteError] = useState<string | null>(null)
 
-  async function load() {
-    setLoading(true)
-    setError(null)
-    try {
-      const animalList = await apiClient.get<Animal[]>('/animals')
-      setAnimals(animalList)
-    } catch {
-      setError(t('animals.loadError'))
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  useEffect(() => {
-    void load()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  // Only the very first load (nothing cached yet) shows a loading line;
+  // a background revalidation leaves the existing rows on screen.
+  const loading = isPending
+  const error = deleteError ?? (isError ? t('animals.loadError') : null)
+  const deletingId = deleteAnimal.isPending ? (deleteAnimal.variables as string) : null
 
   // req #5: an animal's own address is carried directly on its record (no
   // directory of every location is fetched to look this up).
@@ -57,14 +46,13 @@ export default function AnimalsListPage() {
 
   async function handleDelete(animalId: string) {
     if (!window.confirm(t('animals.confirmDelete'))) return
-    setDeletingId(animalId)
+    setDeleteError(null)
     try {
-      await apiClient.delete(`/animals/${animalId}`)
-      setAnimals((prev) => prev.filter((a) => a.id !== animalId))
+      // The mutation removes the row from the shared cache on success, so
+      // this page (and the dashboard's animal count) update without a refetch.
+      await deleteAnimal.mutateAsync(animalId)
     } catch {
-      setError(t('animals.deleteFailed'))
-    } finally {
-      setDeletingId(null)
+      setDeleteError(t('animals.deleteFailed'))
     }
   }
 

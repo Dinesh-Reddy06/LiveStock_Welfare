@@ -21,7 +21,15 @@ export function roleHomePath(role: Role | undefined): string {
 // FinishSetupPage, RoleHome) — ProtectedRoute enforces the same rule for
 // every OTHER navigation, so this only needs to get the FIRST redirect
 // right.
-export function postAuthPath(profile: Pick<Profile, 'role' | 'verification_status'> | undefined): string {
+// `null` as well as `undefined`: AuthContext models "no profile row" as
+// `null` (see its `profile: Profile | null`), while a caller reading an
+// optional field hands over `undefined`. This function's body already
+// answers both the same way, so the signature says so rather than making
+// every caller launder one into the other — the `!profile` guard below is
+// the real contract, and this is what it has always meant.
+export function postAuthPath(
+  profile: Pick<Profile, 'role' | 'verification_status'> | null | undefined,
+): string {
   if (!profile) return '/no-access'
   if (profile.verification_status === 'PENDING' || profile.verification_status === 'REJECTED') {
     return '/account-status'

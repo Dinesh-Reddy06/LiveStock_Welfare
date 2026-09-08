@@ -475,15 +475,9 @@
     "localWeatherHeading": "Local weather",
     "checkingWeather": "Checking local weather…",
     "unavailable": "Weather information is temporarily unavailable.",
-    "conditionsHeading": "Environmental conditions",
-    "checkingConditions": "Checking weather conditions…",
-    "unavailableForLocation": "Weather data is not available for this location right now.",
-    "asOf": "as of {{time}}",
     "currentConditions": "Current conditions",
-    "temperature": "Temperature",
     "humidity": "Humidity",
     "rainfall": "Rainfall",
-    "disclaimer": "General environmental awareness only — not a diagnosis, and separate from the health assessment above.",
     "defaultAdvisory": "Conditions look routine right now. Continue normal care and make sure your animals have appropriate shelter and water.",
     "advisory": {
       "HEAT_STRESS": {
@@ -500,10 +494,7 @@
       }
     },
     "approximateDistrict": "Exact local reading isn't available — showing recent weather for the {{district}} district instead.",
-    "approximateState": "Exact local and district readings aren't available — showing recent weather for {{state}} instead.",
-    "approximateDistrictGeneric": "Exact reading for this location is not available — showing a recent reading from elsewhere in the same district instead.",
-    "approximateStateGeneric": "Exact and district readings for this location are not available — showing a recent reading from elsewhere in the same state instead.",
-    "surveillanceDisclaimer": "Environmental context for surveillance awareness only — it does not itself indicate or diagnose a disease outbreak."
+    "approximateState": "Exact local and district readings aren't available — showing recent weather for {{state}} instead."
   },
   "profile": {
     "heading": "My profile",
@@ -531,16 +522,6 @@
     "serviceAreaVillagesLabel": "Service area villages",
     "jurisdictionDistrictLabel": "Jurisdiction district",
     "jurisdictionStateLabel": "Jurisdiction state"
-  },
-  "districtAssignment": {
-    "loadError": "Could not load districts. Please check your connection and try again.",
-    "saveError": "Could not save. Please try again.",
-    "saved": "Saved.",
-    "addLabel": "Add a district",
-    "addPlaceholder": "e.g. Guntur",
-    "add": "Add",
-    "addHint": "Your own district is added automatically when you save your address above. Add any extra districts you also cover.",
-    "remove": "Remove {{district}}"
   },
   "animals": {
     "heading": "My animals",
@@ -893,7 +874,16 @@
     "acceptedFormats": "JPEG, PNG, WebP, MP4, MOV or WebM — up to 15 MB.",
     "unsupportedType": "Unsupported file type. Please upload a JPEG/PNG/WebP photo or an MP4/MOV/WebM video.",
     "tooLarge": "File is too large (max 15 MB).",
-    "uploadFailed": "Could not upload that file. Please try again."
+    "uploadFailed": "Could not upload that file. Please try again.",
+    "openAria": "Open full size",
+    "closeAria": "Close preview",
+    "previousAria": "Previous item",
+    "nextAria": "Next item",
+    "viewerAria": "Attached media, full size",
+    "thumbnailAlt": "Attached evidence, thumbnail",
+    "fullSizeAlt": "Attached evidence, full size",
+    "counter": "{{current}} of {{total}}",
+    "failedToLoad": "Could not load"
   },
   "symptomSelector": {
     "filterPlaceholder": "Filter symptoms…",
@@ -918,13 +908,22 @@
     "district": "District",
     "districtPlaceholder": "e.g. Nellore",
     "state": "State",
-    "statePlaceholder": "e.g. Andhra Pradesh"
+    "statePlaceholder": "e.g. Andhra Pradesh",
+    "selectState": "Select state…",
+    "selectDistrict": "Select district…",
+    "selectStateFirst": "Select a state first",
+    "villageHint": "Type your village name. Spelling and capitalisation are matched automatically, so the same village is always recorded once.",
+    "localityOptional": "Locality / area (optional)",
+    "localityPlaceholder": "e.g. Bandlaguda Jagir",
+    "localityHint": "The colony or area within the village or city. This is what tells two villages of the same name apart.",
+    "pincodeOptional": "PIN code (optional)",
+    "pincodePlaceholder": "e.g. 500086",
+    "pincodeHint": "6 digits. Helps place your farm accurately on the map."
   },
   "officialGeospatialRisk": {
     "heading": "Geospatial risk",
     "description": "Based on reports and alerts from the last {{days}} days.",
     "loadError": "Could not load geospatial risk data. Please check your connection and try again.",
-    "noMapExplanation": "This is a ranked table, not a map — this deployment has no reliable village-level coordinates on file, so risk areas are ranked by real report and alert activity instead of shown on a map.",
     "emptyTitle": "No risk data yet",
     "emptyDescription": "Once reports or alerts come in, districts will be ranked here by risk.",
     "districtsHeading": "Districts by risk",
@@ -942,7 +941,9 @@
     "blocksCount": "{{count}} block(s)",
     "villagesCount": "{{count}} village(s)",
     "noBlockData": "No block-level data for this district.",
-    "noBlockLabel": "No block recorded"
+    "noBlockLabel": "No block recorded",
+    "mapHeading": "India risk map",
+    "coordinatesPending": "No village coordinates are on file yet, so the map currently shows state level only. Village markers appear automatically once a location has been geocoded (this happens the first time weather is fetched for it)."
   },
   "symptom": {
     "FEVER": "Fever",
@@ -1014,5 +1015,77 @@
     "approve": "Approve",
     "reject": "Reject",
     "rejectReasonPlaceholder": "Reason (optional)"
+  },
+  "riskBand": {
+    "low": "Low",
+    "moderate": "Moderate",
+    "high": "High",
+    "critical": "Critical / suspected outbreak"
+  },
+  "map": {
+    "legendAria": "Risk level legend",
+    "caption": "Community risk over the last {{days}} days. {{count}} location(s) plotted; colour comes from the surveillance engine's own alert level.",
+    "popupReporters": "Independent farms",
+    "popupReports": "Reports",
+    "popupSevere": "Severe cases",
+    "popupAlerts": "Active alerts",
+    "approximateDistrict": "Approximate position — this village could not be located precisely, so the marker sits at the centre of {{district}} district.",
+    "approximateState": "Approximate position — this village could not be located precisely, so the marker sits at the state's centre point.",
+    "approximateLegend": "Dashed ring = approximate position (district or state centre)",
+    "unpositioned": "{{count}} location(s) not plotted (no coordinates on file): {{villages}}"
+  },
+  "weatherRisks": {
+    "heading": "Weather-Related Livestock Health Risks",
+    "intro": "General things worth watching for in your animals while conditions are like this.",
+    "noneToday": "Current conditions are unremarkable — nothing specific to watch for today beyond your usual checks.",
+    "disclaimer": "This is general guidance based on weather only. It is not a diagnosis, and it does not affect your animals' assessed risk level. If an animal looks unwell, report it or contact a veterinary professional.",
+    "item": {
+      "WET_GROUND_FOOT_HEALTH": {
+        "title": "Wet ground conditions",
+        "message": "Prolonged wet, muddy standing areas may increase the risk of foot rot and lameness. Monitor animals for limping or reluctance to walk, and try to keep a dry area available for them to stand."
+      },
+      "STANDING_WATER_CONTAMINATION": {
+        "title": "Standing water",
+        "message": "Runoff and standing water can contaminate drinking sources, which may increase the risk of digestive upsets and waterborne illness. Preventive attention to clean drinking water may be useful."
+      },
+      "HEAT_STRESS": {
+        "title": "Heat stress",
+        "message": "Conditions may increase the risk of heat stress. Monitor livestock for rapid breathing, drooling, or reduced feed intake, and make sure shade and water are available through the hottest part of the day."
+      },
+      "COLD_STRESS_RESPIRATORY": {
+        "title": "Cold conditions",
+        "message": "Cold and draughty housing may increase the risk of respiratory problems, particularly in young or weak animals. Monitor for coughing or nasal discharge and check bedding and wind protection."
+      },
+      "VECTOR_ACTIVITY": {
+        "title": "Warm, humid conditions",
+        "message": "Warm humid weather typically increases mosquito, tick and fly activity, which may raise the risk of vector-borne disease. Monitor animals for unusual clustering of bites, fever or listlessness, and consider your usual vector control measures."
+      },
+      "HUMID_SKIN_UDDER": {
+        "title": "Persistent damp",
+        "message": "Persistently damp bedding and coats may increase the risk of skin conditions and udder infections. Preventive attention to dry bedding and clean, dry udders before milking may be useful."
+      }
+    }
+  },
+  "environmentTrends": {
+    "heading": "Environmental & Weather Trends",
+    "intro": "Environmental conditions across your jurisdiction over the same {{days}}-day window as the trends above, for reading alongside them.",
+    "introGeneric": "Environmental conditions across your jurisdiction, for reading alongside the trends above.",
+    "loading": "Loading environmental trends…",
+    "unavailable": "Environmental trends are not available right now.",
+    "noHistory": "No environmental readings have been recorded for this jurisdiction yet. Weather history builds up as locations are looked up.",
+    "coverage": "{{observations}} readings recorded, covering {{observed}} of {{total}} locations in your jurisdiction.",
+    "coverageNationwide": "{{observations}} readings recorded across {{observed}} locations.",
+    "temperatureHeading": "Daily temperature range",
+    "degrees": "{{value}}°C",
+    "dayTooltip": "{{date}}: {{low}}°C to {{high}}°C across {{locations}} location(s)",
+    "gapsNote": "Only the {{days}} day(s) with an actual reading are shown. Days without a reading are left out rather than drawn as zero.",
+    "rainfallHeading": "Rainfall readings",
+    "rainfallNote": "Highest single reading recorded on each day, not a total across locations.",
+    "conditionsHeading": "Reported conditions",
+    "riskHeading": "Weather-linked risk conditions in this period",
+    "noRisks": "No weather-linked risk thresholds were met in this period.",
+    "riskPrevalence": "{{days}} day(s), {{locations}} location(s)",
+    "riskWindow": "Observed {{first}} – {{last}}",
+    "disclaimer": "Environmental context only. These are conditions that can favour certain problems — not evidence of an outbreak, and not a factor in any triage or community risk score, which are calculated from reports alone."
   }
 }

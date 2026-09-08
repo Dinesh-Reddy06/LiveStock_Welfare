@@ -53,9 +53,17 @@ export interface ApplicationSummary {
 // empty/omitted block is sent as `undefined` on the way up.
 export interface Address {
   village: string
+  /** Locality/area within the village or city. Optional, but it is what
+   *  disambiguates a repeated village name — there is more than one
+   *  Gandamguda in Ranga Reddy district. */
+  locality?: string | null
+  /** Mandal / block / tehsil, where the state uses one. */
   block?: string | null
   district: string
   state: string
+  /** Six-digit Indian PIN code. Optional, and the single most useful field
+   *  for resolving an address to the right point on the map. */
+  pincode?: string | null
 }
 
 export interface Profile {
@@ -111,9 +119,11 @@ export interface Symptom {
 export interface LocationOption {
   id: string
   village: string
+  locality?: string | null
   block: string | null
   district: string
   state: string
+  pincode?: string | null
 }
 
 export type AnimalType = 'CATTLE' | 'BUFFALO' | 'GOAT' | 'SHEEP' | 'POULTRY' | 'OTHER'
@@ -390,17 +400,6 @@ export interface TrendsData {
 // Phase 6: Smart Geographic Routing & Jurisdiction Management
 // ---------------------------------------------------------------------------
 
-// PHASE 1 (2026): backed the old, editable GET/PUT /vet/service-areas,
-// /para-vet/service-areas and /official/jurisdictions endpoints. Those were
-// removed under the "prototype location rule" — a vet/para-vet's primary
-// district + service areas, and an official's single jurisdiction district,
-// are now collected once at registration and shown read-only directly from
-// `Profile` (see `primary_district`/`service_areas` above). No longer used
-// by any request/response in this app; kept only for reference.
-export interface DistrictAssignment {
-  districts: string[]
-}
-
 // ---------------------------------------------------------------------------
 // Phase 7: Weather & Environmental Intelligence
 // ---------------------------------------------------------------------------
@@ -440,10 +439,93 @@ export interface EnvironmentalAdvisory {
 // GET /official/alerts/{id}/weather. `weather` is null (with a plain
 // `unavailable_reason`) when no reading could be resolved -- never fake
 // numbers to fill the gap.
+/**
+ * A livestock health risk that current weather may make more likely.
+ *
+ * Contextual, never diagnostic — see the backend's WeatherHealthRisk. It is
+ * completely separate from triage: weather never moves an animal's or a
+ * village's risk level, and nothing here reads a health report.
+ */
+export interface WeatherHealthRisk {
+  code: string
+  title: string
+  /** Phrased as possibility ("may increase the risk of…"), never as fact. */
+  message: string
+  /** The reading that raised it, e.g. "Humidity around 86%". */
+  because: string
+}
+
 export interface WeatherContext {
   location_id: string
   weather: WeatherSnapshot | null
   advisories: EnvironmentalAdvisory[]
+  /** Empty when conditions are unremarkable — a real answer, not a gap. */
+  health_risks: WeatherHealthRisk[]
+  unavailable_reason: string | null
+}
+
+// ---------------------------------------------------------------------------
+// Environmental TRENDS — the official surveillance view of the same data
+// ---------------------------------------------------------------------------
+//
+// The two weather surfaces in this app answer different questions and are
+// deliberately different shapes:
+//
+//   WeatherContext     "what is it like at this location right now"
+//                      -> Farmer dashboard only.
+//   EnvironmentalTrends "what have conditions been doing across this
+//                      jurisdiction over the same window as the disease
+//                      trends beside it" -> Official Trends & Analytics only.
+//
+// No other page in the app renders weather at all.
+
+/** One day of aggregated readings. A day with no reading is ABSENT from the
+ *  series — never present with zeroes. (The report-count chart beside it
+ *  does zero-fill, quite correctly: a day with no reports really had zero
+ *  reports. A day with no thermometer reading did not have a temperature of
+ *  zero, and putting one on a surveillance screen would be inventing data.) */
+export interface DailyEnvironment {
+  date: string
+  avg_temperature_c: number | null
+  min_temperature_c: number | null
+  max_temperature_c: number | null
+  avg_humidity_percent: number | null
+  /** The largest single reading that day, never a sum — each observation
+   *  already describes recent rainfall for its own location. */
+  max_rainfall_mm: number | null
+  observation_count: number
+  location_count: number
+}
+
+export interface EnvironmentalConditionCount {
+  condition: string
+  count: number
+}
+
+/** How persistent and how widespread one weather-linked health risk has been
+ *  across the window. Same thresholds as the farmer-facing advisory,
+ *  aggregated instead of instantaneous — and, like everything weather in this
+ *  system, contextual only: it never moves a triage or community risk level. */
+export interface EnvironmentalRiskTrend {
+  code: string
+  title: string
+  message: string
+  days_present: number
+  location_count: number
+  first_seen: string
+  last_seen: string
+}
+
+export interface EnvironmentalTrends {
+  window_days: number
+  daily: DailyEnvironment[]
+  condition_distribution: EnvironmentalConditionCount[]
+  risk_trends: EnvironmentalRiskTrend[]
+  observation_count: number
+  observed_location_count: number
+  /** null for an unscoped (nationwide) official — no denominator to report
+   *  coverage against. */
+  jurisdiction_location_count: number | null
   unavailable_reason: string | null
 }
 
@@ -693,37 +775,117 @@ export interface UnreadCount {
 // intentionally a ranked hierarchy, never a map with invented coordinates.
 // ---------------------------------------------------------------------------
 
+/**
+ * The most severe COMMUNITY alert level active in an area, or null when
+ * there is no active alert. Note this is the community engine's own
+ * three-value scale, deliberately NOT the four-value individual triage
+ * scale — the map colours from the engine's classification rather than
+ * re-deriving severity from raw counts. See the backend's
+ * surveillance_engine.py for why the two scales are separate.
+ */
+export type CommunityAlertLevel = 'LOW' | 'MEDIUM' | 'HIGH'
+
+/** How precise a stored coordinate is — see weather_service's resolution
+ *  ladder on the backend, which writes this alongside the coordinate. */
+export type CoordinatePrecision = 'EXACT' | 'DISTRICT' | 'STATE'
+
 export interface VillageRisk {
   village: string
   district: string
   block: string | null
+  /** Coordinates on file, or null. Never invented — a location with no
+   *  coordinate at all is listed but not plotted. */
+  latitude: number | null
+  longitude: number | null
+  /** How precise that coordinate is. Most small Indian villages cannot be
+   *  geocoded, so the point may be the district's or the state's published
+   *  centroid standing in. The map MUST draw the coarse ones differently
+   *  and say so — a state centroid rendered as a village marker would put
+   *  an outbreak in the wrong place. */
+  coordinate_precision: CoordinatePrecision | null
   report_count: number
+  /** Independent households that reported here. This, not report_count,
+   *  drives the risk score: one farmer filing ten reports is one farm. */
+  reporter_count: number
   high_urgent_count: number
   active_alert_count: number
+  max_alert_level: CommunityAlertLevel | null
   risk_score: number
 }
 
 export interface BlockRisk {
   block: string | null
   report_count: number
+  reporter_count: number
   high_urgent_count: number
   active_alert_count: number
+  max_alert_level: CommunityAlertLevel | null
   risk_score: number
   villages: VillageRisk[]
 }
 
 export interface DistrictRisk {
   district: string
+  /** Which State/UT this district belongs to — district names repeat across
+   *  India, so the name alone does not identify one. */
+  state: string
   rank: number
   report_count: number
+  reporter_count: number
   high_urgent_count: number
   active_alert_count: number
+  /** Villages with any activity, and how many of those carry an alert.
+   *  Spread across villages is the district-level signal. */
+  village_count: number
+  affected_village_count: number
+  max_alert_level: CommunityAlertLevel | null
   risk_score: number
   blocks: BlockRisk[]
 }
 
+export interface StateRisk {
+  state: string
+  rank: number
+  /** Approximate state centroid, for positioning only. */
+  latitude: number | null
+  longitude: number | null
+  report_count: number
+  reporter_count: number
+  high_urgent_count: number
+  active_alert_count: number
+  district_count: number
+  affected_district_count: number
+  max_alert_level: CommunityAlertLevel | null
+  risk_score: number
+  districts: DistrictRisk[]
+}
+
 export interface GeospatialRiskData {
   window_days: number
+  /** True once at least one village in the result has real geocoded
+   *  coordinates — an honest signal about what the map can plot, not a
+   *  licence to invent positions for the rest. */
   has_coordinates: boolean
+  /** Flat ranked districts (the drill-down table). */
   districts: DistrictRisk[]
+  /** The same activity grouped State -> District -> Village, which is what
+   *  the map draws. Both views read the same numbers. */
+  states: StateRisk[]
+}
+
+
+/**
+ * One Indian State/UT and its districts, from the backend's bundled
+ * reference snapshot (GET /reference/admin-areas).
+ *
+ * This is static reference data, not user data — it is deliberately NOT the
+ * old "every saved location" directory, which was removed for privacy.
+ * `latitude`/`longitude` are an approximate state centroid, used only to
+ * position the state on the risk map.
+ */
+export interface AdminArea {
+  name: string
+  latitude: number
+  longitude: number
+  districts: string[]
 }

@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { apiClient } from '../api/apiClient'
+import { useOfficialDashboard, useOfficialEscalations, useRecomputeAlerts } from '../api/hooks'
 import AlertCard from '../components/AlertCard'
 import Alert from '../components/Alert'
 import Card from '../components/Card'
@@ -10,7 +10,6 @@ import Icon from '../components/Icon'
 import PageHeader from '../components/PageHeader'
 import StatCard from '../components/StatCard'
 import { useAuth } from '../context/AuthContext'
-import type { AlertListItem, CaseEscalationListItem, DashboardSummary } from '../types'
 
 /**
  * Official/Public Health landing page: community-level summary counts plus
@@ -21,64 +20,31 @@ import type { AlertListItem, CaseEscalationListItem, DashboardSummary } from '..
 export default function OfficialDashboardPage() {
   const { t } = useTranslation()
   const { profile } = useAuth()
-  const [summary, setSummary] = useState<DashboardSummary | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-  const [refreshing, setRefreshing] = useState(false)
+  // Two independent queries: the summary and the open-escalation count.
+  // Each renders as soon as it arrives, so a slow escalations call never
+  // holds up the summary tiles — and neither blocks the page chrome.
+  const { data: summary, isPending, isError } = useOfficialDashboard()
+  const escalations = useOfficialEscalations('OPEN')
+  const recompute = useRecomputeAlerts()
   const [refreshError, setRefreshError] = useState<string | null>(null)
-  // Section G: open case escalations, fetched separately from the main
-  // summary (that endpoint predates escalations and isn't worth widening
-  // just for a count) — best-effort, stays null (card hidden) on failure.
-  const [openEscalationCount, setOpenEscalationCount] = useState<number | null>(null)
 
-  const load = useCallback(async (cancelled?: () => boolean) => {
-    setError(null)
-    try {
-      const data = await apiClient.get<DashboardSummary>('/official/dashboard')
-      if (cancelled?.()) return
-      setSummary(data)
-    } catch {
-      if (cancelled?.()) return
-      setError(t('officialDashboard.loadError'))
-    } finally {
-      if (!cancelled?.()) setLoading(false)
-    }
-  }, [t])
-
-  useEffect(() => {
-    // PHASE 1 fix (item 2, "missing loading cleanup"): guard the remaining
-    // independent fetch against a late response after unmount/navigation.
-    // (Jurisdiction is registered once at signup and read from `profile`
-    // directly now — no separate fetch needed for it, per item 3.)
-    let cancelled = false
-    void load(() => cancelled)
-    apiClient
-      .get<CaseEscalationListItem[]>('/official/escalations?status=OPEN')
-      .then((list) => {
-        if (!cancelled) setOpenEscalationCount(list.length)
-      })
-      .catch(() => {
-        if (!cancelled) setOpenEscalationCount(null)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [load])
+  const loading = isPending
+  const error = isError ? t('officialDashboard.loadError') : null
+  const refreshing = recompute.isPending
+  // Best-effort: the card is simply hidden if this count is unavailable.
+  const openEscalationCount = escalations.data?.length ?? null
 
   async function handleRefreshAlerts() {
     setRefreshError(null)
-    setRefreshing(true)
     try {
       // Re-runs the early-warning engine across every location with recent
-      // activity — the same detection that already runs automatically
-      // after each new report, exposed here for an on-demand refresh (e.g.
-      // right after seeding demo data).
-      await apiClient.post<AlertListItem[]>('/official/alerts/recompute', {})
-      await load()
+      // activity — the same detection that already runs automatically after
+      // each new report, exposed here for an on-demand refresh. The mutation
+      // invalidates every official view, so the summary below refreshes
+      // itself without this page reloading.
+      await recompute.mutateAsync()
     } catch {
       setRefreshError(t('officialDashboard.refreshFailed'))
-    } finally {
-      setRefreshing(false)
     }
   }
 

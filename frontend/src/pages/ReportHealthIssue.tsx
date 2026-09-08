@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 
 import { apiClient, ApiError } from '../api/apiClient'
+import { useAnimals, useHerds, useSubmitReport, useSymptoms } from '../api/hooks'
 import Alert from '../components/Alert'
 import AddressFields, { addressFromLocation, emptyAddress, isAddressComplete } from '../components/AddressFields'
 import Card from '../components/Card'
@@ -11,7 +12,7 @@ import MediaGallery from '../components/MediaGallery'
 import MediaUploader from '../components/MediaUploader'
 import SymptomSelector from '../components/SymptomSelector'
 import { useAuth } from '../context/AuthContext'
-import type { Address, Animal, HealthReportResponse, Herd, MediaItem, Symptom } from '../types'
+import type { Address, MediaItem } from '../types'
 import { enqueueReport } from '../utils/offlineQueue'
 import { useOnlineStatus } from '../utils/useOnlineStatus'
 
@@ -53,11 +54,24 @@ export default function ReportHealthIssue() {
   const { profile } = useAuth()
   const isOnline = useOnlineStatus()
 
-  const [symptoms, setSymptoms] = useState<Symptom[]>([])
-  const [animals, setAnimals] = useState<Animal[]>([])
-  const [herds, setHerds] = useState<Herd[]>([])
-  const [loadingReference, setLoadingReference] = useState(true)
-  const [referenceError, setReferenceError] = useState<string | null>(null)
+  // Three cached queries instead of one blocking Promise.all: the symptom
+  // reference list barely ever changes (24h staleTime), and the animal/herd
+  // lists are usually already cached from the dashboard or list pages — so
+  // opening this form after using the app costs zero or one request instead
+  // of three, every time.
+  const symptomsQuery = useSymptoms()
+  const animalsQuery = useAnimals()
+  const herdsQuery = useHerds()
+  const submitReport = useSubmitReport()
+
+  const symptoms = symptomsQuery.data ?? []
+  const animals = animalsQuery.data ?? []
+  const herds = herdsQuery.data ?? []
+  const loadingReference = symptomsQuery.isPending || animalsQuery.isPending || herdsQuery.isPending
+  const referenceError =
+    symptomsQuery.isError || animalsQuery.isError || herdsQuery.isError
+      ? t('report.errors.loadFailed')
+      : null
 
   const [animalType, setAnimalType] = useState<string>(ANIMAL_TYPES[0])
   const [affectedCount, setAffectedCount] = useState(1)
@@ -82,7 +96,7 @@ export default function ReportHealthIssue() {
   const [stagedMedia, setStagedMedia] = useState<StagedMedia[]>([])
   const nextStagedId = useRef(0)
 
-  const [submitting, setSubmitting] = useState(false)
+  const submitting = submitReport.isPending
   const [formError, setFormError] = useState<string | null>(null)
 
   // Local-only staging: no network call, so this can never "fake" a
@@ -115,38 +129,15 @@ export default function ReportHealthIssue() {
     }
   }, [])
 
+  // Default to the farmer's saved address when they have one on file;
+  // otherwise start from a blank, freely-editable address. Runs once the
+  // profile is known — the reference data above no longer gates it.
   useEffect(() => {
-    let cancelled = false
-    async function load() {
-      try {
-        const [symptomList, animalList, herdList] = await Promise.all([
-          apiClient.get<Symptom[]>('/reference/symptoms'),
-          apiClient.get<Animal[]>('/animals'),
-          apiClient.get<Herd[]>('/herds'),
-        ])
-        if (cancelled) return
-        setSymptoms(symptomList)
-        setAnimals(animalList)
-        setHerds(herdList)
-        // Default to the farmer's saved address (Option A) when they have
-        // one on file; otherwise start from a blank, freely-editable address.
-        if (profile?.address) {
-          setAddress(addressFromLocation(profile.address))
-          setLocationMode('SAVED')
-        } else {
-          setLocationMode('DIFFERENT')
-        }
-      } catch {
-        if (!cancelled) {
-          setReferenceError(t('report.errors.loadFailed'))
-        }
-      } finally {
-        if (!cancelled) setLoadingReference(false)
-      }
-    }
-    void load()
-    return () => {
-      cancelled = true
+    if (profile?.address) {
+      setAddress(addressFromLocation(profile.address))
+      setLocationMode('SAVED')
+    } else {
+      setLocationMode('DIFFERENT')
     }
   }, [profile])
 
@@ -221,9 +212,9 @@ export default function ReportHealthIssue() {
       return
     }
 
-    setSubmitting(true)
     try {
-      const result = await apiClient.post<HealthReportResponse>('/health-reports', reportPayload)
+      // Invalidates the farmer's report list and dashboard counts on success.
+      const result = await submitReport.mutateAsync(reportPayload)
 
       // The report itself is now safely created — attaching photos/videos
       // is a best-effort follow-up step, never a reason to lose or hide a
@@ -260,8 +251,6 @@ export default function ReportHealthIssue() {
         return
       }
       setFormError(String(err.detail ?? err.message))
-    } finally {
-      setSubmitting(false)
     }
   }
 

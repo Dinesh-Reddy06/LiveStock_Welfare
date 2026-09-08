@@ -1,18 +1,17 @@
-import { type FormEvent, useCallback, useEffect, useState } from 'react'
+import { type FormEvent, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 
-import { apiClient, ApiError } from '../api/apiClient'
+import { ApiError } from '../api/apiClient'
+import { useClaimCase, useReportDetail, useUpdateCaseStatus } from '../api/hooks'
 import Alert from '../components/Alert'
 import { AnimalTypeBadge, Badge } from '../components/Badge'
 import Card from '../components/Card'
 import CaseTimeline from '../components/CaseTimeline'
 import DiagnosticsEscalationCard from '../components/DiagnosticsEscalationCard'
-import EnvironmentalContextCard from '../components/EnvironmentalContextCard'
 import Icon from '../components/Icon'
 import MediaGallery from '../components/MediaGallery'
 import UrgencyBadge from '../components/UrgencyBadge'
-import type { HealthReportDetail } from '../types'
 import { STATUS_BADGE_TONE, statusLabel } from '../utils/caseStatus'
 import { symptomLabel } from '../utils/symptomLabels'
 
@@ -27,43 +26,30 @@ export default function VetCaseDetailPage() {
   const { t } = useTranslation()
   const { reportId } = useParams<{ reportId: string }>()
 
-  const [detail, setDetail] = useState<HealthReportDetail | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-
-  const [claiming, setClaiming] = useState(false)
-  const [updatingStatus, setUpdatingStatus] = useState(false)
+  // Same cached report entry the farmer's own view uses — the backend
+  // decides field-level access per caller, so one cache key is correct.
+  const { data: detail, isPending, isError } = useReportDetail(reportId)
+  const claimCase = useClaimCase()
+  const updateCaseStatus = useUpdateCaseStatus()
   const [notes, setNotes] = useState('')
   const [actionError, setActionError] = useState<string | null>(null)
 
-  const load = useCallback(async () => {
-    if (!reportId) return
-    try {
-      const loaded = await apiClient.get<HealthReportDetail>(`/health-reports/${reportId}`)
-      setDetail(loaded)
-      setError(null)
-    } catch {
-      setError(t('vetCaseDetail.loadError'))
-    } finally {
-      setLoading(false)
-    }
-  }, [reportId, t])
-
-  useEffect(() => {
-    void load()
-  }, [load])
+  const loading = isPending
+  const error = isError ? t('vetCaseDetail.loadError') : null
+  const claiming = claimCase.isPending
+  const updatingStatus = updateCaseStatus.isPending
 
   async function handleClaim() {
     if (!reportId) return
     setActionError(null)
-    setClaiming(true)
     try {
-      const updated = await apiClient.post<HealthReportDetail>(`/vet/cases/${reportId}/claim`, {})
-      setDetail(updated)
+      // Updates this page's cached report and invalidates the case queue,
+      // so claiming no longer re-fetches the whole page.
+      await claimCase.mutateAsync(reportId)
     } catch (err) {
-      setActionError(err instanceof ApiError ? String(err.detail ?? err.message) : t('vetCaseDetail.claimFailed'))
-    } finally {
-      setClaiming(false)
+      setActionError(
+        err instanceof ApiError ? String(err.detail ?? err.message) : t('vetCaseDetail.claimFailed'),
+      )
     }
   }
 
@@ -71,18 +57,15 @@ export default function VetCaseDetailPage() {
     e.preventDefault()
     if (!reportId) return
     setActionError(null)
-    setUpdatingStatus(true)
     try {
-      const updated = await apiClient.put<HealthReportDetail>(`/vet/cases/${reportId}/status`, {
-        status,
-        notes: notes.trim() || null,
-      })
-      setDetail(updated)
+      await updateCaseStatus.mutateAsync({ reportId, status, notes: notes.trim() || undefined })
       setNotes('')
     } catch (err) {
-      setActionError(err instanceof ApiError ? String(err.detail ?? err.message) : t('vetCaseDetail.statusUpdateFailed'))
-    } finally {
-      setUpdatingStatus(false)
+      setActionError(
+        err instanceof ApiError
+          ? String(err.detail ?? err.message)
+          : t('vetCaseDetail.statusUpdateFailed'),
+      )
     }
   }
 
@@ -93,7 +76,7 @@ export default function VetCaseDetailPage() {
   const isMine = Boolean(detail.assigned_vet_id) && detail.status !== 'RESOLVED'
 
   return (
-    <div className="page page-narrow">
+    <div className="page page-detail">
       <div>
         <Link to="/vet/cases" className="icon-link">
           <Icon name="arrowLeft" size={14} />
@@ -203,7 +186,6 @@ export default function VetCaseDetailPage() {
         </ul>
       </Card>
 
-      <EnvironmentalContextCard endpoint={`/health-reports/${detail.id}/weather`} />
 
       <Card>
         <h2 className="section-heading">
@@ -213,7 +195,7 @@ export default function VetCaseDetailPage() {
         <MediaGallery media={detail.media} />
       </Card>
 
-      <DiagnosticsEscalationCard report={detail} canManage={isMine} onUpdate={setDetail} />
+      <DiagnosticsEscalationCard report={detail} canManage={isMine} />
 
       {isMine && (
         <Card>

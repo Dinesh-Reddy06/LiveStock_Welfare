@@ -8,29 +8,30 @@ using the admin client) and attaches the matching `profiles` row, if one
 exists. Role checks happen here in Python, not via RLS — see
 app/core/supabase_client.py for why.
 
-FINAL REMAINING FIXES pass (issue #1, global slow loading): `get_current_user`
-makes two blocking, synchronous network calls (Supabase Auth token
-verification, then a `profiles` row fetch) -- and it (or `require_profile`/
-`require_role`, both built on it) runs on essentially every authenticated
-request in the entire application. It was previously declared `async def`
-and called those blocking clients directly with no `await` and no thread
-offload, which -- under uvicorn's single shared event loop -- blocked the
-ENTIRE server for every other concurrent request for the duration of those
-two round trips, on every single API call, everywhere, all the time. That's
-a far bigger and more universal cause of "everything is slow" than any one
-feature (weather included): a previous pass fixed weather's own blocking
-calls, and the app was still slow everywhere, precisely because this -- the
-one dependency almost every endpoint runs before its own logic -- was never
-fixed.
-FastAPI's documented, standard answer for a dependency (or path operation)
-that calls a blocking, non-async-aware library is to declare it as a plain
-`def` instead of `async def`: FastAPI then runs it in Starlette's external
-thread pool automatically, so the blocking work no longer runs on the event
-loop at all, and other requests are never held hostage behind it. No
-verification logic changes below -- same real Supabase Auth check, same
-real profile lookup, only the function's own `async`/`await` keywords
-change, here and at every router call site that has no genuine `await` of
-its own (see routers/*.py).
+PERFORMANCE — why this is a plain `def` and why it caches
+---------------------------------------------------------
+`get_current_user` (and `require_profile`/`require_role`, both built on it)
+runs on essentially every authenticated request in this application, and the
+Supabase Python SDK is synchronous.
+
+Two separate problems, two separate fixes, both of which must stay in place:
+
+1. BLOCKING THE EVENT LOOP. Declaring this `async def` while calling a
+   blocking client inside it would freeze uvicorn's single shared event loop
+   for every other concurrent request. FastAPI's documented answer is a
+   plain `def`, which it runs in Starlette's threadpool instead. That is why
+   nothing here is `async` — do not "modernize" it back.
+
+2. THE ROUND TRIPS THEMSELVES. Fix 1 stopped one slow request from freezing
+   the others, but every request still paid two sequential network calls to
+   Supabase (token verification, then a `profiles` read) before its own work
+   began — a ~300-500 ms floor on every single API call from India to this
+   project's Sydney instance. Both results are now served from a short-lived
+   in-process cache (app/core/cache.py), so a warm request makes ZERO
+   Supabase calls before reaching its endpoint. Every write to a `profiles`
+   row invalidates that user's entry (see profile_service and
+   verification_service), so a role or verification-status change is never
+   served stale.
 """
 from dataclasses import dataclass
 from typing import Optional
@@ -38,6 +39,7 @@ from typing import Optional
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
+from app.core import cache
 from app.core.supabase_client import get_supabase_admin
 from app.models.profile import Profile
 from app.services import profile_service
@@ -65,9 +67,21 @@ def get_current_user(
     if credentials is None or not credentials.credentials:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing bearer token")
 
+    token = credentials.credentials
+    user_id, email = _resolve_token_identity(token)
+    return AuthenticatedUser(user_id=user_id, email=email, profile=_resolve_profile(user_id))
+
+
+def _resolve_token_identity(token: str) -> tuple:
+    """(user_id, email) for a bearer token — from cache when this token was
+    already verified recently, otherwise from a real Supabase Auth call."""
+    hit, cached = cache.get_cached_token_identity(token)
+    if hit:
+        return cached
+
     supabase = get_supabase_admin()
     try:
-        auth_response = supabase.auth.get_user(credentials.credentials)
+        auth_response = supabase.auth.get_user(token)
     except Exception as exc:  # noqa: BLE001 - any auth-client failure means "not authenticated"
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired token"
@@ -77,20 +91,32 @@ def get_current_user(
     if user is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired token")
 
-    # PHASE 1 BUG FIX (root cause of "address disappears after logout/login
-    # or refresh" -- see profile_service.row_to_profile's docstring for the
-    # full explanation): this used to build `Profile(**profile_row.data)`
-    # directly from the raw row, which has no `address` key -- silently
-    # producing `address=None` on every request that goes through this
-    # dependency (i.e. every GET /profiles/me, and `current.profile`
-    # everywhere else). Routing through the same row_to_profile() helper
-    # profile_service already uses after create/update makes this endpoint
-    # (and everything else keyed off `current.profile`) resolve the address
-    # the same way every time.
-    profile_row = supabase.table("profiles").select("*").eq("id", user.id).maybe_single().execute()
-    profile = profile_service.row_to_profile(profile_row.data) if profile_row and profile_row.data else None
+    cache.cache_token_identity(token, user.id, user.email)
+    return user.id, user.email
 
-    return AuthenticatedUser(user_id=user.id, email=user.email, profile=profile)
+
+def _resolve_profile(user_id: str) -> Optional[Profile]:
+    """The caller's `profiles` row, or None if they have not created one yet.
+
+    Served from the short-lived profile cache when warm. A cached `None` is
+    a real answer ("checked recently, no row"), not a miss — profile
+    creation invalidates the entry, so the retry flow still sees its new row
+    immediately.
+
+    Always routed through `profile_service.row_to_profile` rather than
+    `Profile(**row)`: the raw row has no `address` key (address lives on the
+    joined `locations` row), so constructing directly would silently produce
+    `address=None` on every request that touches this dependency.
+    """
+    hit, cached = cache.get_cached_profile(user_id)
+    if hit:
+        return cached
+
+    supabase = get_supabase_admin()
+    profile_row = supabase.table("profiles").select("*").eq("id", user_id).maybe_single().execute()
+    profile = profile_service.row_to_profile(profile_row.data) if profile_row and profile_row.data else None
+    cache.cache_profile(user_id, profile)
+    return profile
 
 
 def require_profile(

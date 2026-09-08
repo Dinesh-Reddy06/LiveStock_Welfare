@@ -42,7 +42,14 @@ def list_facilities(district: Optional[str] = None) -> List[FacilityOut]:
         if facility is not None:
             facilities.append(facility)
     if district:
-        facilities = [f for f in facilities if f.location.district == district]
+        # Canonicalize the FILTER, not just the stored value. Districts are
+        # stored under their official name (see geo_service.
+        # get_or_create_location), so a caller passing the everyday name --
+        # "Nellore" for "Sri Potti Sriramulu Nellore" -- would otherwise
+        # match nothing and the vet would be told there are no labs in their
+        # own district.
+        wanted = geo_service.canonical_district_name(district)
+        facilities = [f for f in facilities if f.location.district == wanted]
     facilities.sort(key=lambda f: (f.location.district, f.facility_type, f.name))
     return facilities
 

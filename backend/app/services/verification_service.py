@@ -22,6 +22,7 @@ import mimetypes
 import uuid
 from typing import List, Optional
 
+from app.core import cache
 from app.core.supabase_client import get_supabase_admin
 from app.models.profile import PROFESSIONAL_ROLES
 from app.models.verification import DOCUMENT_TYPES, ApplicationSummary, VerificationDocumentOut
@@ -211,6 +212,9 @@ def approve_application(profile_id: str, admin_id: str) -> ApplicationSummary:
     )
     if not result.data:
         raise VerificationError(500, "Failed to approve application.")
+    # An approval changes what require_role lets this account do — drop their
+    # cached profile so access is granted on their very next request.
+    cache.invalidate_profile(profile_id)
     return _to_summary(result.data[0])
 
 
@@ -234,4 +238,7 @@ def reject_application(profile_id: str, admin_id: str, reason: Optional[str]) ->
     )
     if not result.data:
         raise VerificationError(500, "Failed to reject application.")
+    # Same reason as approve_application: the cached profile still says
+    # PENDING, and require_role reads that.
+    cache.invalidate_profile(profile_id)
     return _to_summary(result.data[0])

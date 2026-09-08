@@ -128,37 +128,121 @@ class TrendsData(BaseModel):
 class VillageRisk(BaseModel):
     village: str
     district: str
+    # Real coordinates when this location has one on file (see
+    # weather_service's resolution ladder, which writes back whatever it
+    # resolves). Never invented: a location with no coordinate at all is
+    # listed without a map position rather than placed somewhere plausible.
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+    # How precise that coordinate actually is: EXACT (this place's own
+    # position), DISTRICT or STATE (a real published centroid standing in,
+    # because the village itself could not be geocoded). The map MUST render
+    # the coarse ones differently and label them -- drawing a state centroid
+    # as a village marker would put an outbreak in the wrong place, which is
+    # the one thing a surveillance map must never do.
+    coordinate_precision: Optional[str] = None
     block: Optional[str] = None
     report_count: int
+    # Distinct households that reported here. This — not report_count — is
+    # what the village risk score is built on, for the same reason the
+    # surveillance engine counts reporters: one farmer filing ten reports is
+    # one farm, and must not make their village look like an outbreak.
+    reporter_count: int = 0
     high_urgent_count: int
     active_alert_count: int
+    # The most severe COMMUNITY alert level currently active here
+    # (LOW/MEDIUM/HIGH from the surveillance engine), or None when there is
+    # no active alert. The map colours from THIS -- the engine's own
+    # classification -- rather than re-deriving a severity from raw counts,
+    # so the map can never disagree with the alert list about how bad an
+    # area is.
+    max_alert_level: Optional[str] = None
     risk_score: float
 
 
 class BlockRisk(BaseModel):
     block: Optional[str] = None
     report_count: int
+    reporter_count: int = 0
     high_urgent_count: int
     active_alert_count: int
+    # The most severe COMMUNITY alert level currently active here
+    # (LOW/MEDIUM/HIGH from the surveillance engine), or None when there is
+    # no active alert. The map colours from THIS -- the engine's own
+    # classification -- rather than re-deriving a severity from raw counts,
+    # so the map can never disagree with the alert list about how bad an
+    # area is.
+    max_alert_level: Optional[str] = None
     risk_score: float
     villages: List[VillageRisk] = Field(default_factory=list)
 
 
 class DistrictRisk(BaseModel):
     district: str
+    # Which State/UT this district belongs to. Needed by the map, and to
+    # disambiguate district names that repeat across states.
+    state: str = ""
     rank: int
     report_count: int
+    reporter_count: int = 0
     high_urgent_count: int
     active_alert_count: int
+    # How many villages in this district have any activity at all, and how
+    # many are actually carrying a community alert. Spread across villages is
+    # the district-level signal — a district is not simply the sum of its
+    # villages' severity (see the geospatial rollup in official_service).
+    village_count: int = 0
+    affected_village_count: int = 0
+    # The most severe COMMUNITY alert level currently active here
+    # (LOW/MEDIUM/HIGH from the surveillance engine), or None when there is
+    # no active alert. The map colours from THIS -- the engine's own
+    # classification -- rather than re-deriving a severity from raw counts,
+    # so the map can never disagree with the alert list about how bad an
+    # area is.
+    max_alert_level: Optional[str] = None
     risk_score: float
     blocks: List[BlockRisk] = Field(default_factory=list)
 
 
+class StateRisk(BaseModel):
+    """A State/UT rollup, for the national view of the risk map.
+
+    `latitude`/`longitude` are the approximate state centroid from the
+    bundled reference data — used only to position the state's marker, never
+    presented as a measurement.
+    """
+
+    state: str
+    rank: int
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+    report_count: int
+    reporter_count: int = 0
+    high_urgent_count: int
+    active_alert_count: int
+    district_count: int = 0
+    affected_district_count: int = 0
+    # The most severe COMMUNITY alert level currently active here
+    # (LOW/MEDIUM/HIGH from the surveillance engine), or None when there is
+    # no active alert. The map colours from THIS -- the engine's own
+    # classification -- rather than re-deriving a severity from raw counts,
+    # so the map can never disagree with the alert list about how bad an
+    # area is.
+    max_alert_level: Optional[str] = None
+    risk_score: float
+    districts: List[DistrictRisk] = Field(default_factory=list)
+
+
 class GeospatialRiskData(BaseModel):
     window_days: int
-    # Always False in this deployment (no reliably-populated coordinates) --
-    # kept explicit rather than silently omitted, so the frontend can show
-    # an honest "table/ranking, not a map" explanation instead of implying a
-    # map was considered and is just temporarily empty.
+    # True once at least one village in the result carries real geocoded
+    # coordinates. The map uses this to decide between plotting village
+    # markers and showing state/district level only -- an honest signal, not
+    # a reason to invent positions.
     has_coordinates: bool
+    # Ranked flat list of districts (the drill-down table).
     districts: List[DistrictRisk] = Field(default_factory=list)
+    # The same activity grouped State -> District -> Village, which is what
+    # the India map draws. Kept alongside `districts` rather than replacing
+    # it so the ranked table and the map read the same numbers.
+    states: List[StateRisk] = Field(default_factory=list)

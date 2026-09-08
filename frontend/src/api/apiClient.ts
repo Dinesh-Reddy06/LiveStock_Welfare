@@ -13,13 +13,34 @@ export class ApiError extends Error {
   }
 }
 
-async function authHeader(): Promise<Record<string, string>> {
-  const { data } = await supabaseAuth.auth.getSession()
-  const token = data.session?.access_token
-  return token ? { Authorization: `Bearer ${token}` } : {}
+// The current access token, kept in sync by AuthContext's auth-state
+// listener (see setAccessToken below).
+//
+// This used to call `supabaseAuth.auth.getSession()` on every single
+// request. That is usually a local read, but it is still an extra async hop
+// on the critical path of every call and can kick off a token-refresh
+// network round trip at an arbitrary moment. Supabase already tells us the
+// current token through onAuthStateChange — which fires on sign-in, sign-out
+// and every refresh — so holding it here means the common path is a
+// synchronous variable read.
+let accessToken: string | null = null
+
+/** Called by AuthContext whenever Supabase reports a new session (or none). */
+export function setAccessToken(token: string | null): void {
+  accessToken = token
 }
 
-async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+async function authHeader(): Promise<Record<string, string>> {
+  // Fallback for the narrow window before the auth listener has reported in
+  // (e.g. a request fired during the very first render after a reload).
+  if (accessToken === null) {
+    const { data } = await supabaseAuth.auth.getSession()
+    accessToken = data.session?.access_token ?? null
+  }
+  return accessToken ? { Authorization: `Bearer ${accessToken}` } : {}
+}
+
+async function send(path: string, options: RequestInit): Promise<Response> {
   // A FormData body (file upload) must NOT get an explicit Content-Type —
   // the browser sets one itself, including the multipart boundary. Setting
   // it manually here would break the upload.
@@ -29,7 +50,22 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     ...(await authHeader()),
     ...(options.headers as Record<string, string> | undefined),
   }
-  const res = await fetch(`${API_BASE_URL}${path}`, { ...options, headers })
+  return fetch(`${API_BASE_URL}${path}`, { ...options, headers })
+}
+
+async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+  let res = await send(path, options)
+
+  // The cached token can be a moment behind a refresh Supabase performed
+  // without us hearing about it yet. One 401 is worth re-reading the session
+  // and retrying; a second 401 is a genuine authentication failure. Retried
+  // only for a body we can safely re-send (a FormData/stream body may have
+  // been consumed already).
+  if (res.status === 401 && !(options.body instanceof FormData)) {
+    accessToken = null
+    res = await send(path, options)
+  }
+
   const contentType = res.headers.get('content-type') ?? ''
   const isJson = contentType.includes('application/json')
   const body = isJson ? await res.json() : await res.text()

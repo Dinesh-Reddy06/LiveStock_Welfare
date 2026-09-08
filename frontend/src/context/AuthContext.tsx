@@ -1,7 +1,17 @@
+import { useQueryClient } from '@tanstack/react-query'
 import type { Session } from '@supabase/supabase-js'
-import { createContext, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react'
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 
-import { apiClient, ApiError } from '../api/apiClient'
+import { apiClient, ApiError, setAccessToken } from '../api/apiClient'
 import { supabaseAuth } from '../api/supabaseAuth'
 import type { Address, Profile, ProfileUpdateInput, Role } from '../types'
 
@@ -68,14 +78,28 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | undefined>(undefined)
 
 export function AuthProvider({ children }: { children: ReactNode }) {
+  const queryClient = useQueryClient()
   const [session, setSession] = useState<Session | null>(null)
   const [profile, setProfile] = useState<Profile | null>(null)
   const [loading, setLoading] = useState(true)
   // Starts true: on first mount we don't yet know whether there's a session
   // to load a profile for. Resolved to false as soon as we know either way
   // (no session at all, or a profile fetch attempt has completed).
+  //
+  // PERFORMANCE (the tab-switch reload): this must only ever be true while
+  // we genuinely do not know whether a profile exists. It used to be set
+  // back to `true` on every profile reload, and `ProtectedRoute` renders a
+  // full-page "Loading…" whenever it is true — so a token refresh, or
+  // simply switching browser tabs and back, unmounted the entire
+  // application and remounted every page from scratch, re-firing all of
+  // their fetches. `loadProfile` now takes a `background` flag for exactly
+  // this reason: a refresh of a profile we already hold never touches it.
   const [profileLoading, setProfileLoading] = useState(true)
   const [profileError, setProfileError] = useState<string | null>(null)
+  // Which user id the currently-held profile belongs to. Lets the auth
+  // listener tell "the same user's token was refreshed" (nothing to do)
+  // apart from "a different user signed in" (reload).
+  const loadedForUserId = useRef<string | null>(null)
 
   // Guards against a second, genuine race: signUp() fires an explicit
   // createProfileRow() (a POST) at the same time Supabase's own
@@ -88,9 +112,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // newer one, regardless of resolution order.
   const profileRequestSeq = useRef(0)
 
-  const loadProfile = useCallback(async () => {
+  const loadProfile = useCallback(async ({ background = false } = {}) => {
     const seq = ++profileRequestSeq.current
-    setProfileLoading(true)
+    // A background refresh keeps the current profile (and therefore the whole
+    // rendered app) on screen while it revalidates. Only a load where we have
+    // nothing to show blocks.
+    if (!background) setProfileLoading(true)
     try {
       const loaded = await apiClient.get<Profile>('/profiles/me')
       if (seq !== profileRequestSeq.current) return
@@ -102,9 +129,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // Authenticated, but no profile row yet — not an error state, the
         // UI will route to signup-completion.
         setProfile(null)
-      } else {
+      } else if (!background) {
         setProfileError('Could not load your profile. Check your connection and try again.')
       }
+      // A failed *background* refresh is deliberately silent: we already have
+      // a good profile on screen, and a transient dropout should not turn the
+      // app into an error page.
     } finally {
       if (seq === profileRequestSeq.current) {
         // Always resolved here, success or failure — this is the flag
@@ -117,32 +147,61 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let active = true
-    supabaseAuth.auth.getSession().then(({ data }) => {
+
+    /**
+     * Single place that reacts to "the session is now X".
+     *
+     * Called both by the initial getSession() and by every
+     * onAuthStateChange event. Supabase emits on sign-in, sign-out, token
+     * refresh, and whenever it re-validates the session — which includes
+     * the browser tab regaining focus. The previous version responded to
+     * ALL of those by re-fetching /profiles/me behind a blocking loading
+     * flag, which is what made switching tabs blank the whole app and
+     * remount (and therefore re-fetch) every page. Keying off the user id
+     * means a token refresh for the user we already have is a no-op.
+     */
+    function applySession(newSession: Session | null) {
       if (!active) return
-      setSession(data.session)
-      setLoading(false)
-      if (data.session) {
-        void loadProfile()
-      } else {
-        // No session at all — there is nothing to load a profile for, so
-        // don't leave profileLoading stuck at its initial `true`.
-        setProfileLoading(false)
-      }
-    })
-    const { data: listener } = supabaseAuth.auth.onAuthStateChange((_event, newSession) => {
       setSession(newSession)
-      if (newSession) {
-        void loadProfile()
-      } else {
+      // Keep the API client's token current — this is what lets apiClient
+      // skip getSession() on every request.
+      setAccessToken(newSession?.access_token ?? null)
+      setLoading(false)
+
+      if (!newSession) {
+        // Signed out (or never signed in): drop the profile and every
+        // cached server response, so the next account can never see the
+        // previous one's data.
+        if (loadedForUserId.current !== null) queryClient.clear()
+        loadedForUserId.current = null
         setProfile(null)
         setProfileLoading(false)
+        return
       }
-    })
+
+      const userId = newSession.user.id
+      if (loadedForUserId.current === userId) {
+        // Same user, new token. Nothing to fetch, nothing to unmount.
+        return
+      }
+
+      // A different user, or the first session of this page load.
+      const isAccountSwitch = loadedForUserId.current !== null
+      if (isAccountSwitch) queryClient.clear()
+      loadedForUserId.current = userId
+      void loadProfile()
+    }
+
+    void supabaseAuth.auth.getSession().then(({ data }) => applySession(data.session))
+    const { data: listener } = supabaseAuth.auth.onAuthStateChange((_event, newSession) =>
+      applySession(newSession),
+    )
+
     return () => {
       active = false
       listener.subscription.unsubscribe()
     }
-  }, [loadProfile])
+  }, [loadProfile, queryClient])
 
   const createProfileRow = useCallback(async (input: Omit<SignupInput, 'email' | 'password'>) => {
     const seq = ++profileRequestSeq.current
@@ -256,24 +315,40 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setProfileLoading(false)
   }, [])
 
-  return (
-    <AuthContext.Provider
-      value={{
-        session,
-        profile,
-        loading,
-        profileLoading,
-        profileError,
-        signUp,
-        signIn,
-        signOut,
-        retryProfileCreation,
-        updateProfile,
-      }}
-    >
-      {children}
-    </AuthContext.Provider>
+  // PERFORMANCE: this used to be a fresh object literal on every render, so
+  // every `useAuth()` consumer — Layout, NotificationBell, ProtectedRoute,
+  // RoleRoute and every page — re-rendered whenever anything in this
+  // provider changed, whether or not the value they read had. Memoizing on
+  // the actual values means a consumer only re-renders when something it
+  // could observe genuinely changed.
+  const value = useMemo(
+    () => ({
+      session,
+      profile,
+      loading,
+      profileLoading,
+      profileError,
+      signUp,
+      signIn,
+      signOut,
+      retryProfileCreation,
+      updateProfile,
+    }),
+    [
+      session,
+      profile,
+      loading,
+      profileLoading,
+      profileError,
+      signUp,
+      signIn,
+      signOut,
+      retryProfileCreation,
+      updateProfile,
+    ],
   )
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }
 
 export function useAuth(): AuthContextValue {

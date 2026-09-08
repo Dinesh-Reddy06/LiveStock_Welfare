@@ -1,12 +1,12 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { apiClient } from '../api/apiClient'
+import { useOfficialEscalations } from '../api/hooks'
 import Alert from '../components/Alert'
 import EmptyState from '../components/EmptyState'
 import EscalationCard from '../components/EscalationCard'
 import PageHeader from '../components/PageHeader'
-import type { CaseEscalationListItem, EscalationStatus } from '../types'
+import type { EscalationStatus } from '../types'
 
 const STATUS_FILTERS: { value: EscalationStatus | 'ALL'; labelKey: string }[] = [
   { value: 'OPEN', labelKey: 'escalationStatus.OPEN' },
@@ -29,30 +29,13 @@ const STATUS_FILTERS: { value: EscalationStatus | 'ALL'; labelKey: string }[] = 
 export default function OfficialEscalationsPage() {
   const { t } = useTranslation()
   const [statusFilter, setStatusFilter] = useState<EscalationStatus | 'ALL'>('OPEN')
-  const [escalations, setEscalations] = useState<CaseEscalationListItem[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-
-  const load = useCallback(
-    async (status: EscalationStatus | 'ALL') => {
-      setLoading(true)
-      setError(null)
-      try {
-        const query = status === 'ALL' ? '' : `?status=${status}`
-        const list = await apiClient.get<CaseEscalationListItem[]>(`/official/escalations${query}`)
-        setEscalations(list)
-      } catch {
-        setError(t('officialEscalations.loadError'))
-      } finally {
-        setLoading(false)
-      }
-    },
-    [t],
+  // One cache entry per status filter — switching tabs after the first
+  // visit renders from cache rather than re-requesting.
+  const { data: escalations = [], isPending, isError } = useOfficialEscalations(
+    statusFilter === 'ALL' ? undefined : statusFilter,
   )
-
-  useEffect(() => {
-    void load(statusFilter)
-  }, [load, statusFilter])
+  const loading = isPending
+  const error = isError ? t('officialEscalations.loadError') : null
 
   return (
     <div className="page">

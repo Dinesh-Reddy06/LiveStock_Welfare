@@ -19,10 +19,12 @@ what keeps every existing Vet/Official account fully working the moment
 this phase ships, with no data migration required (see the migration's own
 comment for why no backfill was needed).
 """
-from typing import List, Optional, Set
+from typing import Dict, List, Optional, Set
 
+from app.core import cache
 from app.core.supabase_client import get_supabase_admin
 from app.models.reference import AddressInput, LocationOut
+from app.services import location_reference
 
 
 class GeoError(Exception):
@@ -67,38 +69,149 @@ class GeoError(Exception):
 
 
 def get_or_create_location(address: AddressInput) -> str:
-    supabase = get_supabase_admin()
-    query = (
-        supabase.table("locations")
-        .select("id")
-        .eq("village", address.village)
-        .eq("district", address.district)
-        .eq("state", address.state)
+    """Resolve an address to a `locations` row id, creating it if new.
+
+    NORMALIZED, not exact-match. This used to compare the typed text
+    verbatim, which is how one real village (Gandamguda) ended up as four
+    separate rows differing only in letter case and district spelling —
+    fragmenting the reports that the surveillance engine and the geospatial
+    rollup both group by exact `location_id`.
+
+    Now the address is canonicalized first (official State/UT and district
+    names, tidied village casing — see location_reference), and the lookup
+    compares on a case/spacing/punctuation-insensitive key. So
+    "telangana / rangareddy / gandamguda" and "Telangana / Ranga Reddy /
+    Gandamguda" resolve to the SAME row, which is what makes clustering work
+    at all.
+
+    Candidate rows are narrowed in SQL by the canonical state and district
+    (indexed), then compared on the full normalized key in Python — that
+    catches variants the SQL predicate alone would miss without needing a
+    generated column.
+    """
+    canonical = location_reference.canonicalize_address(
+        state=address.state,
+        district=address.district,
+        village=address.village,
+        block=address.block,
+        locality=getattr(address, "locality", None),
+        pincode=getattr(address, "pincode", None),
     )
-    query = query.eq("block", address.block) if address.block else query.is_("block", "null")
-    existing = query.execute()
-    rows = existing.data or []
-    if rows:
-        return rows[0]["id"]
+    wanted_key = location_reference.dedupe_key(
+        canonical["state"],
+        canonical["district"],
+        canonical["village"],
+        canonical["block"],
+        canonical["locality"],
+        canonical["pincode"],
+    )
+
+    supabase = get_supabase_admin()
+    # Narrow on the district (indexed by idx_locations_lookup) rather than
+    # scanning every location, then decide on the normalized key.
+    candidates = (
+        supabase.table("locations")
+        .select("id,village,locality,block,district,state,pincode")
+        .eq("state", canonical["state"])
+        .eq("district", canonical["district"])
+        .execute()
+        .data
+        or []
+    )
+    for candidate in candidates:
+        candidate_key = location_reference.dedupe_key(
+            candidate.get("state"),
+            candidate.get("district"),
+            candidate.get("village"),
+            candidate.get("block"),
+            candidate.get("locality"),
+            candidate.get("pincode"),
+        )
+        if candidate_key == wanted_key:
+            return candidate["id"]
 
     row = {
-        "village": address.village,
-        "block": address.block,
-        "district": address.district,
-        "state": address.state,
+        "village": canonical["village"],
+        "locality": canonical["locality"],
+        "block": canonical["block"],
+        "district": canonical["district"],
+        "state": canonical["state"],
+        "pincode": canonical["pincode"],
     }
     result = supabase.table("locations").insert(row).execute()
     if not result.data:
         raise GeoError(500, "Failed to save address.")
+    # A brand-new location can fall inside an official's existing
+    # jurisdiction district, so their cached set of location ids is now
+    # incomplete — drop those entries (see official_service.
+    # _jurisdiction_location_ids).
+    cache.invalidate_jurisdictions()
     return result.data[0]["id"]
 
 
 def get_location(location_id: Optional[str]) -> Optional[LocationOut]:
     if not location_id:
         return None
+    row = get_location_rows([location_id]).get(location_id)
+    if not row:
+        return None
+    # `locality`, `block` and `pincode` are optional on `locations`; a row
+    # that never had one simply omits the key rather than carrying a null.
+    return LocationOut(
+        **{
+            k: row.get(k)
+            for k in ("id", "village", "locality", "block", "district", "state", "pincode")
+        }
+    )
+
+
+def get_location_rows(location_ids) -> Dict[str, dict]:
+    """Resolve many location ids to their rows in ONE query, serving
+    whatever is already cached.
+
+    PERFORMANCE: `locations` rows are pure display/grouping data that
+    practically every list view and the surveillance engine need, and they
+    were being fetched one id at a time — the surveillance engine alone did
+    up to four single-row lookups per location per detection run (one per
+    detector for the label, plus one for the district when raising an
+    alert). Batched and cached here instead.
+
+    Safe to cache because a `locations` row is immutable once written:
+    get_or_create_location only ever inserts, and nothing in this backend
+    updates village/block/district/state on an existing row (see this
+    module's header). The columns that ARE filled in later are
+    latitude/longitude/coordinate_precision, by weather_service — which
+    reads the row itself and does not go through this cache.
+    """
+    wanted = {lid for lid in location_ids if lid}
+    if not wanted:
+        return {}
+
+    resolved, missing = cache.get_cached_locations(wanted)
+    if not missing:
+        return resolved
+
     supabase = get_supabase_admin()
-    row = supabase.table("locations").select("*").eq("id", location_id).maybe_single().execute()
-    return LocationOut(**row.data) if row and row.data else None
+    rows = (
+        supabase.table("locations")
+        .select("id,village,locality,block,district,state,pincode")
+        .in_("id", missing)
+        .execute()
+        .data
+        or []
+    )
+    fetched = {row["id"]: row for row in rows}
+    cache.cache_locations(fetched)
+    resolved.update(fetched)
+    return resolved
+
+
+def location_label(location_id: str) -> str:
+    """Human-readable "Village, District, State" for alert descriptions."""
+    row = get_location_rows([location_id]).get(location_id)
+    if not row:
+        return "this area"
+    return f"{row['village']}, {row['district']}, {row['state']}"
 
 
 _MAX_SERVICE_AREAS = 5
@@ -111,7 +224,9 @@ class ServiceAreaError(GeoError):
 
 
 def _normalize_village(value: str) -> str:
-    return " ".join(value.strip().split())
+    """Same village tidying as the location write path, so a registered
+    service-area village compares equal to the village on a report."""
+    return location_reference.title_case_name(value)
 
 
 def register_vet_coverage(profile_id: str, primary_district: str, service_areas: List[str]) -> None:
@@ -132,7 +247,9 @@ def register_vet_coverage(profile_id: str, primary_district: str, service_areas:
     reads back as a single-item set, and the existing unscoped/uncovered
     fallbacks are untouched.
     """
-    district = (primary_district or "").strip()
+    # Canonicalized so this vet's declared district matches the district
+    # reports are actually filed under -- see canonical_district_name.
+    district = canonical_district_name(primary_district)
     if not district:
         raise ServiceAreaError(422, "A primary district is required.")
 
@@ -165,7 +282,7 @@ def register_official_jurisdiction(profile_id: str, primary_district: str) -> No
     profile creation -- exactly one district (this prototype's maximum),
     display-only thereafter. Replace-all on `official_jurisdictions`, called
     only from profile_service.create_profile."""
-    district = (primary_district or "").strip()
+    district = canonical_district_name(primary_district)
     if not district:
         raise ServiceAreaError(422, "A jurisdiction district is required.")
     supabase = get_supabase_admin()
@@ -249,13 +366,41 @@ def list_districts() -> List[str]:
     return sorted({row["district"] for row in rows if row.get("district")})
 
 
+def canonical_district_name(value: Optional[str]) -> str:
+    """The stored form of a district name for coverage/jurisdiction rows.
+
+    MUST agree with how `locations.district` is written (see
+    get_or_create_location), because every case-routing and alert-routing
+    query in this backend joins a professional's declared district to a
+    report's district by exact string. If a vet registers "Nellore" while
+    reports are filed under "Sri Potti Sriramulu Nellore", that vet silently
+    sees no cases — so both sides go through the same canonicalization.
+
+    Falls back to the tidied input when the name is unknown or ambiguous,
+    which keeps a genuinely new district usable rather than rejecting it.
+    """
+    resolved = location_reference.canonical_district_unambiguous(value)
+    return resolved or location_reference.title_case_name(value)
+
+
 def _validate_districts(districts: List[str]) -> List[str]:
-    """Dedupe/clean the input and reject anything that isn't a real,
-    known district -- catches typos early with a clear 422 instead of
-    silently storing an assignment that will never match any report."""
-    cleaned = sorted({d.strip() for d in districts if d and d.strip()})
-    known = set(list_districts())
-    unknown = [d for d in cleaned if d not in known]
+    """Canonicalize the input, and reject anything that is neither a real
+    Indian district nor a district this deployment already has locations in.
+
+    Validation used to check against `list_districts()` alone — the set of
+    districts derived from existing `locations` rows — which cannot
+    bootstrap (a brand-new deployment knows no districts, so every
+    assignment failed) and is not India-wide. The bundled reference snapshot
+    is the primary authority now; existing locations are still accepted so
+    an unrecognised district already in use never becomes unassignable.
+    """
+    cleaned = sorted({canonical_district_name(d) for d in districts if d and d.strip()})
+    known_reference = {
+        district
+        for state in location_reference.list_states()
+        for district in state["districts"]
+    }
+    unknown = [d for d in cleaned if d not in known_reference and d not in set(list_districts())]
     if unknown:
         raise GeoError(422, f"Unknown district(s): {unknown}. Must be one of the existing reference districts.")
     return cleaned
@@ -318,9 +463,8 @@ def district_for_location(location_id: Optional[str]) -> Optional[str]:
     escalation itself)."""
     if not location_id:
         return None
-    supabase = get_supabase_admin()
-    row = supabase.table("locations").select("district").eq("id", location_id).maybe_single().execute()
-    return row.data["district"] if row and row.data else None
+    row = get_location_rows([location_id]).get(location_id)
+    return row["district"] if row else None
 
 
 def _recipients_covering_district(profile_role: str, area_table: str, area_id_column: str, district: str) -> List[str]:

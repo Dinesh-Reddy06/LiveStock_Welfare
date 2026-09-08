@@ -150,7 +150,7 @@ export default function FinishSetupPage() {
         <p className="section-hint">{t('auth.signup.addressHint')}</p>
         <AddressFields value={address} onChange={setAddress} />
 
-        <RoleCoverageFields role={role} value={coverage} onChange={setCoverage} />
+        <RoleCoverageFields role={role} value={coverage} onChange={setCoverage} state={address.state} />
 
         {localError && <Alert variant="error">{localError}</Alert>}
         <button type="button" onClick={() => void handleRetry()} disabled={busy}>

@@ -74,13 +74,25 @@ def _seed_common(fake: FakeSupabase):
     )
 
 
-def _seed_case(fake: FakeSupabase, report_id: str, location_id: str, status: str = "UNDER_REVIEW"):
+def _seed_case(
+    fake: FakeSupabase,
+    report_id: str,
+    location_id: str,
+    status: str = "UNDER_REVIEW",
+    reporter_id: str = FARMER,
+):
+    """Seed one health report.
+
+    `reporter_id` matters for anything that runs the community surveillance
+    engine: it counts independent households, so a fixture that wants an
+    alert must vary this (see surveillance_engine.py).
+    """
     fake.seed(
         "health_reports",
         [
             {
                 "id": report_id,
-                "reporter_id": FARMER,
+                "reporter_id": reporter_id,
                 "animal_id": None,
                 "herd_id": None,
                 "location_id": location_id,
@@ -279,12 +291,14 @@ class OfficialJurisdictionTestCase(_GeoTestCase):
         # so this also proves the underlying scan wasn't narrowed -- only
         # the returned list is.
         geo_service.set_official_districts(OFFICIAL_SCOPED, [DISTRICT_A])
+        # Distinct households at each location: community detection requires
+        # independent sources, so same-farmer fixtures raise nothing.
         for i in range(3):
-            _seed_case(self.fake, f"a{i}", LOC_A)
+            _seed_case(self.fake, f"a{i}", LOC_A, reporter_id=f"farmer-a{i}")
             self.fake.tables["health_reports"][-1]["death_count"] = 2
             self.fake.tables["health_reports"][-1]["affected_count"] = 5
         for i in range(3):
-            _seed_case(self.fake, f"b{i}", LOC_B)
+            _seed_case(self.fake, f"b{i}", LOC_B, reporter_id=f"farmer-b{i}")
             self.fake.tables["health_reports"][-1]["death_count"] = 2
             self.fake.tables["health_reports"][-1]["affected_count"] = 5
 

@@ -1,13 +1,15 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 
 import { apiClient, ApiError } from '../api/apiClient'
+import { useDeleteReportMedia, useReportDetail, useRequestAssistance } from '../api/hooks'
+import { qk } from '../api/queryKeys'
 import Alert from '../components/Alert'
 import Card from '../components/Card'
 import CaseTimeline from '../components/CaseTimeline'
 import DiagnosticsEscalationCard from '../components/DiagnosticsEscalationCard'
-import EnvironmentalContextCard from '../components/EnvironmentalContextCard'
 import Icon from '../components/Icon'
 import MediaGallery from '../components/MediaGallery'
 import MediaUploader from '../components/MediaUploader'
@@ -23,61 +25,51 @@ export default function ReportDetailPage() {
   const { t } = useTranslation()
   const { reportId } = useParams<{ reportId: string }>()
 
-  const [detail, setDetail] = useState<HealthReportDetail | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-
-  const [requesting, setRequesting] = useState(false)
+  const queryClient = useQueryClient()
+  const { data: detail, isPending, isError } = useReportDetail(reportId)
+  const requestAssistance = useRequestAssistance()
+  const deleteMedia = useDeleteReportMedia()
   const [actionError, setActionError] = useState<string | null>(null)
-  const [deletingMediaId, setDeletingMediaId] = useState<string | null>(null)
 
-  const load = useCallback(async () => {
-    if (!reportId) return
-    try {
-      const loaded = await apiClient.get<HealthReportDetail>(`/health-reports/${reportId}`)
-      setDetail(loaded)
-      setError(null)
-    } catch {
-      setError(t('reportDetail.loadError'))
-    } finally {
-      setLoading(false)
-    }
-  }, [reportId, t])
-
-  useEffect(() => {
-    void load()
-  }, [load])
+  const loading = isPending
+  const error = isError ? t('reportDetail.loadError') : null
+  const requesting = requestAssistance.isPending
+  const deletingMediaId = deleteMedia.isPending ? deleteMedia.variables.mediaId : null
 
   async function handleRequestAssistance() {
     if (!reportId) return
     setActionError(null)
-    setRequesting(true)
     try {
-      const updated = await apiClient.post<HealthReportDetail>(`/health-reports/${reportId}/request-assistance`, {})
-      setDetail(updated)
+      // The mutation writes the updated report into this page's cache entry,
+      // so the status below changes without a refetch.
+      await requestAssistance.mutateAsync(reportId)
     } catch (err) {
-      setActionError(err instanceof ApiError ? String(err.detail ?? err.message) : t('reportDetail.requestFailed'))
-    } finally {
-      setRequesting(false)
+      setActionError(
+        err instanceof ApiError ? String(err.detail ?? err.message) : t('reportDetail.requestFailed'),
+      )
     }
   }
 
   async function handleUpload(file: File) {
     if (!reportId) return
     const media = await apiClient.uploadFile<MediaItem>(`/health-reports/${reportId}/media`, file)
-    setDetail((prev) => (prev ? { ...prev, media: [media, ...prev.media] } : prev))
+    // Splice the new item straight into the cached report — the gallery
+    // updates immediately with no extra round trip.
+    queryClient.setQueryData<HealthReportDetail>(qk.reports.detail(reportId), (prev) =>
+      prev ? { ...prev, media: [media, ...prev.media] } : prev,
+    )
   }
 
   async function handleDeleteMedia(mediaId: string) {
     if (!reportId) return
-    setDeletingMediaId(mediaId)
+    setActionError(null)
     try {
-      await apiClient.delete(`/health-reports/${reportId}/media/${mediaId}`)
-      setDetail((prev) => (prev ? { ...prev, media: prev.media.filter((m) => m.id !== mediaId) } : prev))
+      await deleteMedia.mutateAsync({ reportId, mediaId })
+      queryClient.setQueryData<HealthReportDetail>(qk.reports.detail(reportId), (prev) =>
+        prev ? { ...prev, media: prev.media.filter((m) => m.id !== mediaId) } : prev,
+      )
     } catch {
       setActionError(t('reportDetail.removeMediaFailed'))
-    } finally {
-      setDeletingMediaId(null)
     }
   }
 
@@ -90,7 +82,7 @@ export default function ReportDetailPage() {
     : detail.herd?.herd_name || t('reportDetail.thisHerd')
 
   return (
-    <div className="page page-narrow">
+    <div className="page page-detail">
       <div>
         <Link to="/reports" className="icon-link">
           <Icon name="arrowLeft" size={14} />
@@ -140,7 +132,6 @@ export default function ReportDetailPage() {
         </Card>
       )}
 
-      <EnvironmentalContextCard endpoint={`/health-reports/${detail.id}/weather`} />
 
       <Card>
         <h2 className="section-heading">
@@ -185,7 +176,7 @@ export default function ReportDetailPage() {
       )}
 
       {(detail.diagnostic_referrals.length > 0 || detail.escalations.length > 0) && (
-        <DiagnosticsEscalationCard report={detail} canManage={false} onUpdate={setDetail} />
+        <DiagnosticsEscalationCard report={detail} canManage={false} />
       )}
 
       <Card>

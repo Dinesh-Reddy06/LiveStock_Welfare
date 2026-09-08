@@ -1,4 +1,4 @@
-from typing import Optional
+from typing import List, Optional
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -13,9 +13,17 @@ class SymptomOut(BaseModel):
 class LocationOut(BaseModel):
     id: str
     village: str
+    # Locality/area within the village or city. Optional, but it is what
+    # makes an ambiguous village name specific -- there is more than one
+    # Gandamguda in Ranga Reddy district.
+    locality: Optional[str] = None
+    # Mandal / block / tehsil, where the state uses one.
     block: Optional[str] = None
     district: str
     state: str
+    # Six-digit Indian PIN code. The single most useful field for resolving
+    # an address to the right point on the map.
+    pincode: Optional[str] = None
 
 
 # ---------------------------------------------------------------------------
@@ -37,11 +45,26 @@ class LocationOut(BaseModel):
 # at — so "change my profile address" can never retroactively change a past
 # report's location or another record that happens to point at the same row
 # (see Requirements Lock V2 section 3 and section 19's privacy rule).
+# STRUCTURED, and one shape everywhere. Registration, profile, an animal's
+# or herd's address, and a health report's incident location all use this
+# same model -- there is deliberately no second address format for "the case
+# happened somewhere else". A farmer reporting from a different place fills
+# in the same fields, which is what lets one geocoding strategy, one dedupe
+# rule and one map serve all of them.
+#
+# Village + district alone was not specific enough to place a farm. There is
+# more than one Gandamguda in Ranga Reddy, and a geocoder handed the shorter
+# string picks one without telling you. `locality` and `pincode` are what
+# make the address resolve to the place the user actually meant; both are
+# optional, because plenty of real rural addresses have neither, and the
+# geocoding ladder degrades honestly when they are absent.
 class AddressInput(BaseModel):
     village: str = Field(min_length=1, max_length=200)
+    locality: Optional[str] = Field(default=None, max_length=200)
     block: Optional[str] = Field(default=None, max_length=200)
     district: str = Field(min_length=1, max_length=200)
     state: str = Field(min_length=1, max_length=200)
+    pincode: Optional[str] = Field(default=None, max_length=20)
 
     @field_validator("village", "district", "state")
     @classmethod
@@ -51,10 +74,43 @@ class AddressInput(BaseModel):
             raise ValueError("This field is required.")
         return cleaned
 
-    @field_validator("block")
+    @field_validator("locality", "block")
     @classmethod
     def _optional_blank_to_none(cls, value: Optional[str]) -> Optional[str]:
         if value is None:
             return None
         cleaned = value.strip()
         return cleaned or None
+
+    @field_validator("pincode")
+    @classmethod
+    def _valid_pincode_or_none(cls, value: Optional[str]) -> Optional[str]:
+        """Six digits, or rejected outright.
+
+        Not silently dropped: a user who typed a PIN and got no error would
+        reasonably assume it was used. An Indian PIN code is six digits and
+        never starts with zero.
+        """
+        if value is None:
+            return None
+        digits = "".join(ch for ch in str(value) if ch.isdigit())
+        if not digits:
+            return None
+        if len(digits) != 6 or digits[0] == "0":
+            raise ValueError("Enter a valid 6-digit PIN code.")
+        return digits
+
+
+class AdminAreaOut(BaseModel):
+    """One State/UT and its districts, for the address dropdowns and for
+    positioning the state on the geospatial risk map.
+
+    `latitude`/`longitude` are an APPROXIMATE geographic centre of the state,
+    used only to place a marker. They are never presented as a measured
+    coordinate of anything, and never written to `locations`.
+    """
+
+    name: str
+    latitude: float
+    longitude: float
+    districts: List[str] = Field(default_factory=list)

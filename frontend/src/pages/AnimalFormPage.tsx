@@ -2,13 +2,14 @@ import { type FormEvent, useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 
-import { apiClient, ApiError } from '../api/apiClient'
+import { ApiError } from '../api/apiClient'
+import { useAnimal, useSaveAnimal } from '../api/hooks'
 import Alert from '../components/Alert'
 import AddressFields, { addressFromLocation, emptyAddress, isAddressComplete } from '../components/AddressFields'
 import Card from '../components/Card'
 import Icon from '../components/Icon'
 import { useAuth } from '../context/AuthContext'
-import type { Address, Animal, AnimalInput, AnimalType } from '../types'
+import type { Address, AnimalInput, AnimalType } from '../types'
 
 const ANIMAL_TYPES: AnimalType[] = ['CATTLE', 'BUFFALO', 'GOAT', 'SHEEP', 'POULTRY', 'OTHER']
 
@@ -19,8 +20,13 @@ export default function AnimalFormPage() {
   const isEditing = Boolean(animalId)
   const navigate = useNavigate()
 
-  const [loading, setLoading] = useState(Boolean(animalId))
-  const [loadError, setLoadError] = useState<string | null>(null)
+  // Editing reads the cached animal — arriving here from the list is
+  // instant, because that list already populated this entry.
+  const { data: animal, isPending, isError } = useAnimal(animalId)
+  const saveAnimal = useSaveAnimal()
+
+  const loading = Boolean(animalId) && isPending
+  const loadError = isError ? t('animalForm.loadError') : null
 
   const [animalType, setAnimalType] = useState<AnimalType>('CATTLE')
   // req #5: the animal's own address — free-text Village/Block/District/
@@ -31,39 +37,26 @@ export default function AnimalFormPage() {
   const [dateOfBirth, setDateOfBirth] = useState('')
   const [approximateAge, setApproximateAge] = useState<string>('')
 
-  const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
+  const submitting = saveAnimal.isPending
 
+  // New animal: prefill from the farmer's own saved address, still fully
+  // editable (e.g. the animal is actually kept somewhere else).
   useEffect(() => {
-    if (!animalId) {
-      // New animal: prefill from the farmer's own saved address, still
-      // fully editable (e.g. the animal is actually kept somewhere else).
-      if (profile?.address) setAddress(addressFromLocation(profile.address))
-      return
-    }
-    let cancelled = false
-    async function load() {
-      try {
-        const animal = await apiClient.get<Animal>(`/animals/${animalId}`)
-        if (cancelled) return
-        setAnimalType(animal.animal_type)
-        setAddress(addressFromLocation(animal.address))
-        setNameOrTag(animal.name_or_tag ?? '')
-        setDateOfBirth(animal.date_of_birth ?? '')
-        setApproximateAge(
-          animal.approximate_age_years !== null ? String(animal.approximate_age_years) : '',
-        )
-      } catch {
-        if (!cancelled) setLoadError(t('animalForm.loadError'))
-      } finally {
-        if (!cancelled) setLoading(false)
-      }
-    }
-    void load()
-    return () => {
-      cancelled = true
-    }
-  }, [animalId, profile, t])
+    if (!animalId && profile?.address) setAddress(addressFromLocation(profile.address))
+  }, [animalId, profile])
+
+  // Editing: seed the form once the cached/fetched animal is available.
+  useEffect(() => {
+    if (!animal) return
+    setAnimalType(animal.animal_type)
+    setAddress(addressFromLocation(animal.address))
+    setNameOrTag(animal.name_or_tag ?? '')
+    setDateOfBirth(animal.date_of_birth ?? '')
+    setApproximateAge(
+      animal.approximate_age_years !== null ? String(animal.approximate_age_years) : '',
+    )
+  }, [animal])
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
@@ -86,19 +79,15 @@ export default function AnimalFormPage() {
       approximate_age_years: approximateAge ? Number(approximateAge) : null,
     }
 
-    setSubmitting(true)
     try {
-      if (isEditing && animalId) {
-        await apiClient.put(`/animals/${animalId}`, payload)
-      } else {
-        await apiClient.post('/animals', payload)
-      }
+      // Invalidates the animal list and the dashboard count, so the list we
+      // navigate to below is already correct.
+      await saveAnimal.mutateAsync({ animalId, payload })
       navigate('/animals')
     } catch (err) {
-      const message = err instanceof ApiError ? String(err.detail ?? err.message) : t('animalForm.saveFailed')
-      setFormError(message)
-    } finally {
-      setSubmitting(false)
+      setFormError(
+        err instanceof ApiError ? String(err.detail ?? err.message) : t('animalForm.saveFailed'),
+      )
     }
   }
 

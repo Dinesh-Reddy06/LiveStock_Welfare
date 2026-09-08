@@ -13,7 +13,7 @@ from app.models.surveillance import (
     GeospatialRiskData,
     TrendsData,
 )
-from app.models.weather import WeatherContext
+from app.models.weather import EnvironmentalTrends, WeatherContext
 from app.services import escalation_service, official_service, weather_service
 from app.services.escalation_service import EscalationError
 from app.services.official_service import OfficialError
@@ -28,8 +28,6 @@ escalations_router = APIRouter(prefix="/official/escalations", tags=["official"]
 # only — farmers and veterinarians have their own dedicated workflows and
 # must not see this. Enforced here (backend), not just by hiding UI links.
 _OFFICIAL_ROLE = ("OFFICIAL",)
-
-_NO_SAVED_LOCATION_MESSAGE = "Set a saved location on your profile to see environmental context here."
 
 
 @router.get("/dashboard", response_model=DashboardSummary)
@@ -111,30 +109,29 @@ def get_trends(current: AuthenticatedUser = Depends(require_role(*_OFFICIAL_ROLE
     return official_service.get_trends(current.user_id)
 
 
-@router.get("/trends/weather", response_model=WeatherContext)
-async def get_trends_weather(current: AuthenticatedUser = Depends(require_role(*_OFFICIAL_ROLE))) -> WeatherContext:
-    """FINAL REMAINING FIXES pass, feature change: environmental context for
-    the Official Trends/Analytics page, presented alongside disease/report
-    trends rather than as a standalone farmer-facing weather widget (see
-    frontend/src/pages/OfficialTrendsPage.tsx and the removed
-    FarmerWeatherCard). The Trends page is an aggregate over the official's
-    whole jurisdiction, not one report/alert's location, so this resolves
-    weather for the official's OWN registered location (`profile.location_id`
-    -- every role registers one real address at signup, same field
-    `GET /profiles/me/weather` already uses for farmers) as a reasonable,
-    genuinely-available anchor point, rather than inventing a fake
-    "jurisdiction-wide" location that doesn't exist as a single point.
-    Self-service by construction (always the CALLER's own location), so
-    `require_role` is the whole authorization check. Fetched on its own
-    endpoint -- same pattern as every other weather endpoint in this backend
-    -- so a slow/unavailable provider can never delay or block the rest of
-    the Trends page."""
-    location_id = current.profile.location_id
-    if not location_id:
-        return WeatherContext(
-            location_id="", weather=None, advisories=[], unavailable_reason=_NO_SAVED_LOCATION_MESSAGE
-        )
-    return await weather_service.get_weather_context_async(location_id)
+@router.get("/trends/environment", response_model=EnvironmentalTrends)
+def get_environmental_trends(
+    current: AuthenticatedUser = Depends(require_role(*_OFFICIAL_ROLE)),
+) -> EnvironmentalTrends:
+    """Weather as SURVEILLANCE CONTEXT for the Trends & Analytics page.
+
+    This replaces an earlier `/trends/weather` endpoint that returned a
+    single current reading for the official's own registered address. That
+    was the wrong shape twice over: it answered a farmer's question ("what
+    is it like outside right now") on an analytics screen, and one
+    official's home village is not evidence about their jurisdiction. What
+    an official needs beside disease and symptom trends is the environmental
+    trend over the same window — which conditions have persisted, where, and
+    for how many days — so the two can be read against each other.
+
+    Aggregated over the official's whole jurisdiction and scoped in SQL like
+    every other read in this module. Note this is a plain `def`, not `async
+    def`: it reads only stored `weather_observations` and makes no external
+    provider call, so unlike the per-location weather endpoints there is no
+    network wait to move off the event loop — FastAPI runs it in the
+    threadpool, where the blocking Supabase client belongs.
+    """
+    return official_service.get_environmental_trends(current.user_id)
 
 
 @router.get("/geospatial-risk", response_model=GeospatialRiskData)

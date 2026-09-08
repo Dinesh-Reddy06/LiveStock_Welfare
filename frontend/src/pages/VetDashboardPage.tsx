@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 
-import { apiClient, ApiError } from '../api/apiClient'
+import { ApiError } from '../api/apiClient'
+import { useClaimCase, useVetCases } from '../api/hooks'
 import Alert from '../components/Alert'
 import { Badge } from '../components/Badge'
 import Card from '../components/Card'
@@ -11,7 +12,7 @@ import Icon from '../components/Icon'
 import PageHeader from '../components/PageHeader'
 import UrgencyBadge from '../components/UrgencyBadge'
 import { useAuth } from '../context/AuthContext'
-import type { HealthReportDetail, VetCaseListItem } from '../types'
+import type { VetCaseListItem } from '../types'
 import { STATUS_BADGE_TONE, statusLabel } from '../utils/caseStatus'
 
 function formatDate(iso: string): string {
@@ -68,48 +69,26 @@ function CaseCard({ item, claimingId, onClaim }: CaseCardProps) {
 export default function VetDashboardPage() {
   const { t } = useTranslation()
   const { profile } = useAuth()
-  const [cases, setCases] = useState<VetCaseListItem[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-  const [claimingId, setClaimingId] = useState<string | null>(null)
+  // The vet's case queue, cached with a 60s freshness window: switching to a
+  // case detail page and back is instant, and no longer re-requests the list.
+  const { data: cases = [], isPending, isError } = useVetCases()
+  const claimCase = useClaimCase()
   const [claimError, setClaimError] = useState<string | null>(null)
 
-  async function load(cancelled?: () => boolean) {
-    setError(null)
-    try {
-      const list = await apiClient.get<VetCaseListItem[]>('/vet/cases')
-      if (cancelled?.()) return
-      setCases(list)
-    } catch {
-      if (cancelled?.()) return
-      setError(t('vetDashboard.loadError'))
-    } finally {
-      if (!cancelled?.()) setLoading(false)
-    }
-  }
-
-  useEffect(() => {
-    // PHASE 1 fix (item 2, "missing loading cleanup").
-    let cancelled = false
-    void load(() => cancelled)
-    return () => {
-      cancelled = true
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  const loading = isPending
+  const error = isError ? t('vetDashboard.loadError') : null
+  const claimingId = claimCase.isPending ? (claimCase.variables as string) : null
 
   async function handleClaim(caseId: string) {
     setClaimError(null)
-    setClaimingId(caseId)
     try {
-      await apiClient.post<HealthReportDetail>(`/vet/cases/${caseId}/claim`, {})
-      await load()
+      // The mutation invalidates the case list on success, so the claimed
+      // case moves into "my cases" without this page reloading itself.
+      await claimCase.mutateAsync(caseId)
     } catch (err) {
       setClaimError(
         err instanceof ApiError ? String(err.detail ?? err.message) : t('vetDashboard.claimError'),
       )
-    } finally {
-      setClaimingId(null)
     }
   }
 

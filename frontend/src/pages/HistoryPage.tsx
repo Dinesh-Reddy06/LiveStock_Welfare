@@ -1,14 +1,15 @@
-import { type FormEvent, useCallback, useEffect, useState } from 'react'
+import { type FormEvent, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 
-import { apiClient, ApiError } from '../api/apiClient'
+import { ApiError } from '../api/apiClient'
+import { useAddHealthRecord, useAnimalHistory, useHerdHistory } from '../api/hooks'
 import Alert from '../components/Alert'
 import { AnimalTypeBadge, Badge } from '../components/Badge'
 import Card from '../components/Card'
 import Icon from '../components/Icon'
 import { useAuth } from '../context/AuthContext'
-import type { AnimalHistory, HerdHistory, HistoryEvent, TreatmentInput, VaccinationInput } from '../types'
+import type { HistoryEvent, TreatmentInput, VaccinationInput } from '../types'
 import { HISTORY_EVENT_TONE, historyEventLabel } from '../utils/recordStatus'
 import { roleHomePath } from '../utils/roleHome'
 import type { TFunction } from 'i18next'
@@ -67,9 +68,19 @@ export default function HistoryPage({ kind }: HistoryPageProps) {
   const { profile } = useAuth()
   const canRecord = profile?.role === 'VETERINARIAN' || profile?.role === 'PARA_VET'
 
-  const [history, setHistory] = useState<AnimalHistory | HerdHistory | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
+  // One hook per kind, only one of which is ever enabled — both are cached
+  // per record id, so returning to a timeline you already opened is instant.
+  const animalHistory = useAnimalHistory(kind === 'animal' ? recordId : undefined)
+  const herdHistory = useHerdHistory(kind === 'herd' ? recordId : undefined)
+  const active = kind === 'animal' ? animalHistory : herdHistory
+
+  const history = active.data
+  const loading = active.isPending
+  const error = active.isError ? t('history.loadError', { kind }) : null
+
+  // Recording a vaccination or a treatment both refresh this same timeline.
+  const addVaccination = useAddHealthRecord('vaccinations')
+  const addTreatment = useAddHealthRecord('treatments')
 
   const [activeTab, setActiveTab] = useState<'vaccination' | 'treatment'>('vaccination')
   const [vaccineName, setVaccineName] = useState('')
@@ -82,41 +93,13 @@ export default function HistoryPage({ kind }: HistoryPageProps) {
   const [relatedReportId, setRelatedReportId] = useState('')
   const [treatmentNotes, setTreatmentNotes] = useState('')
 
-  const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
   const [savedMessage, setSavedMessage] = useState<string | null>(null)
-
-  const load = useCallback(async (cancelled?: () => boolean) => {
-    if (!recordId) return
-    try {
-      const loaded =
-        kind === 'animal'
-          ? await apiClient.get<AnimalHistory>(`/animals/${recordId}/history`)
-          : await apiClient.get<HerdHistory>(`/herds/${recordId}/history`)
-      if (cancelled?.()) return
-      setHistory(loaded)
-      setError(null)
-    } catch {
-      if (cancelled?.()) return
-      setError(t('history.loadError', { kind }))
-    } finally {
-      if (!cancelled?.()) setLoading(false)
-    }
-  }, [kind, recordId, t])
-
-  useEffect(() => {
-    // PHASE 1 fix (item 2, "missing loading cleanup").
-    let cancelled = false
-    void load(() => cancelled)
-    return () => {
-      cancelled = true
-    }
-  }, [load])
+  const submitting = addVaccination.isPending || addTreatment.isPending
 
   async function handleAddVaccination(e: FormEvent) {
     e.preventDefault()
     if (!recordId || !vaccineName.trim() || !vaccinationDate) return
-    setSubmitting(true)
     setFormError(null)
     setSavedMessage(null)
     try {
@@ -128,24 +111,24 @@ export default function HistoryPage({ kind }: HistoryPageProps) {
         next_due_date: nextDueDate || null,
         notes: vaccinationNotes.trim() || null,
       }
-      await apiClient.post('/vaccinations', payload)
+      // Invalidates the animal/herd caches, so the timeline below refreshes
+      // itself — no manual reload call.
+      await addVaccination.mutateAsync(payload)
       setVaccineName('')
       setVaccinationDate('')
       setNextDueDate('')
       setVaccinationNotes('')
       setSavedMessage(t('history.vaccinationSaved'))
-      await load()
     } catch (err) {
-      setFormError(err instanceof ApiError ? String(err.detail ?? err.message) : t('history.vaccinationSaveFailed'))
-    } finally {
-      setSubmitting(false)
+      setFormError(
+        err instanceof ApiError ? String(err.detail ?? err.message) : t('history.vaccinationSaveFailed'),
+      )
     }
   }
 
   async function handleAddTreatment(e: FormEvent) {
     e.preventDefault()
     if (!recordId || !treatmentDescription.trim() || !treatmentDate) return
-    setSubmitting(true)
     setFormError(null)
     setSavedMessage(null)
     try {
@@ -157,43 +140,47 @@ export default function HistoryPage({ kind }: HistoryPageProps) {
         treatment_description: treatmentDescription.trim(),
         notes: treatmentNotes.trim() || null,
       }
-      await apiClient.post('/treatments', payload)
+      await addTreatment.mutateAsync(payload)
       setTreatmentDescription('')
       setTreatmentDate('')
       setRelatedReportId('')
       setTreatmentNotes('')
       setSavedMessage(t('history.treatmentSaved'))
-      await load()
     } catch (err) {
-      setFormError(err instanceof ApiError ? String(err.detail ?? err.message) : t('history.treatmentSaveFailed'))
-    } finally {
-      setSubmitting(false)
+      setFormError(
+        err instanceof ApiError ? String(err.detail ?? err.message) : t('history.treatmentSaveFailed'),
+      )
     }
   }
 
   if (loading) return <p className="loading-text">{t('common.loading')}</p>
   if (error || !history) return <Alert variant="error">{error ?? t('history.notFound')}</Alert>
 
-  const subject = kind === 'animal' ? (history as AnimalHistory).animal : (history as HerdHistory).herd
+  // `history` is AnimalHistory | HerdHistory (one hook per kind, only one
+  // ever enabled — see above). Narrow on the property that actually
+  // distinguishes the two rather than asserting: if either response shape
+  // ever changes, this becomes a compile error instead of a runtime
+  // `undefined`. `subject` is Animal | Herd, and both carry `animal_type`.
+  const subject = 'animal' in history ? history.animal : history.herd
   const reportEvents = history.events.filter((e) => e.event_type === 'HEALTH_REPORT')
   const backTo = kind === 'animal' ? '/animals' : '/herds'
 
   return (
-    <div className="page page-narrow">
+    <div className="page page-detail">
       <div>
         <Link to={canRecord ? roleHomePath(profile?.role) : backTo} className="icon-link">
           <Icon name="arrowLeft" size={14} />
           {t('common.back')}
         </Link>
         <h1 style={{ marginTop: '0.6rem' }}>
-          {kind === 'animal'
-            ? (subject as AnimalHistory['animal']).name_or_tag || t('history.unnamedAnimal')
-            : (subject as HerdHistory['herd']).herd_name || t('history.unnamedHerd')}
+          {'animal' in history
+            ? history.animal.name_or_tag || t('history.unnamedAnimal')
+            : history.herd.herd_name || t('history.unnamedHerd')}
           {t('history.healthHistorySuffix')}
         </h1>
         <p className="page-header-description">
           <AnimalTypeBadge type={subject.animal_type} />
-          {kind === 'herd' && t('history.animalsCount', { count: (subject as HerdHistory['herd']).total_count })}
+          {'herd' in history && t('history.animalsCount', { count: history.herd.total_count })}
         </p>
       </div>
 

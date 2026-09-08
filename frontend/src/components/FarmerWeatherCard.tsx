@@ -1,9 +1,7 @@
-import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { apiClient } from '../api/apiClient'
+import { useMyWeather } from '../api/hooks'
 import { useAuth } from '../context/AuthContext'
-import type { WeatherContext } from '../types'
 import Card from './Card'
 import Icon, { type IconName } from './Icon'
 
@@ -41,27 +39,13 @@ function iconForCondition(condition: string | null): IconName {
 export default function FarmerWeatherCard() {
   const { t } = useTranslation()
   const { profile } = useAuth()
-  const [context, setContext] = useState<WeatherContext | null>(null)
-  const [loading, setLoading] = useState(true)
-
-  useEffect(() => {
-    let cancelled = false
-    setLoading(true)
-    apiClient
-      .get<WeatherContext>('/profiles/me/weather')
-      .then((weatherContext) => {
-        if (!cancelled) setContext(weatherContext)
-      })
-      .catch(() => {
-        if (!cancelled) setContext(null)
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [])
+  // Cached for 30 minutes and never retried on failure: the backend already
+  // falls back to a stale-but-real reading and returns an explicit
+  // "unavailable" payload, so a client-side retry storm would only make a
+  // weak connection worse. Its own query, so a slow weather provider can
+  // never delay the dashboard around it.
+  const { data: context, isPending } = useMyWeather(Boolean(profile))
+  const loading = isPending
 
   const weather = context?.weather ?? null
   const locationLabel = profile?.address ? `${profile.address.village}, ${profile.address.district}` : undefined

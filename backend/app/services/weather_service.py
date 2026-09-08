@@ -36,59 +36,118 @@ routers/official.py) and must never be capable of blocking farmer
 reporting, triage, veterinary assistance, or surveillance, all of which
 work identically whether or not this module can reach the internet.
 
-LOCATION RESOLUTION: `locations.latitude`/`longitude` are used when
-present. Per Phase 6's finding, they usually aren't populated yet, so this
-falls back to Open-Meteo's geocoding API using the location's
-village/district/state text — the same administrative-hierarchy signal
-already relied on elsewhere in this project (see Phase 6's district-based
-routing). Resolved coordinates are used only for that one API call and are
-never written back to `locations` — this module only ever writes to
-`weather_observations`.
+LOCATION RESOLUTION, and why it used to fail outright:
 
-PROGRESSIVE GEOCODING (Phase 7 polish): Open-Meteo's geocoding API is a
-free-text place-name search over a database of populated places, not an
-address parser -- it does not understand a hierarchical "village, district,
-state" string, and most small/rural villages simply aren't indexed on their
-own at all (districts and states, being larger administrative entities,
-almost always are). A single combined query therefore often returned no
-results even for a perfectly real, well-known location. This module now
-tries progressively broader queries -- the bare village name, then the
-village qualified by district/state/country, then district+state/country
-alone -- and uses the first one that actually resolves, so a report from a
-small village still gets (at minimum) district-level weather instead of
-nothing. No coordinates are ever invented; every tier is a real geocoding
-lookup, and if every tier fails, this degrades to the existing
-cache/unavailable handling below exactly as before.
+Open-Meteo's geocoding API is a free-text search over a database of
+POPULATED PLACES, not an address parser. Most small Indian villages simply
+are not in it. In this project's own data that was not hypothetical: every
+`locations` row had a null coordinate, and Gandamguda in Ranga Reddy -- the
+village behind seven of the ten profiles -- had never once produced a
+weather reading, because no tier of the geocoding ladder ever matched it.
+Its farmers had only ever seen "Weather data is not available for this
+location right now."
+
+The ladder is therefore progressive AND it ends somewhere that cannot fail:
+
+  1. the bare village name (a geocoder matches an indexed place best alone),
+  2. the village qualified by district/state/country,
+  3. the bare district name -- many Indian districts are named after their
+     headquarters town, which IS indexed even when the district is not,
+  4. district + state + country,
+  5. state + country,
+  6. the bundled published centroid for the state: offline, no network, from
+     app/data/india_admin.json (see location_reference.state_centroid).
+
+Tier 6 is the reliability floor. For any location whose state is one of
+India's 36 states/UTs, coordinates always resolve, so weather is never
+"unavailable" for a real Indian address. Nothing is fabricated at any tier
+-- every coordinate is either a real geocoding result or a real published
+centroid -- and each carries a PRECISION (EXACT / DISTRICT / STATE) that
+travels all the way to the UI, so a reading fetched against a state
+centroid is labelled a state-level approximation and never shown as the
+village's own weather.
+
+Whatever is resolved is WRITTEN BACK to the `locations` row (latitude,
+longitude, coordinate_precision). That turns a five-call ladder into a
+once-per-location cost, and it is also what gives the geospatial map real
+points to plot.
 """
 import asyncio
 import functools
 import json
 import logging
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, NamedTuple, Optional, Tuple
 
 from app.core.supabase_client import get_supabase_admin
-from app.models.weather import EnvironmentalAdvisory, WeatherContext, WeatherSnapshot
+from app.models.weather import (
+    DailyEnvironment,
+    EnvironmentalAdvisory,
+    EnvironmentalConditionCount,
+    EnvironmentalRiskTrend,
+    EnvironmentalTrends,
+    WeatherContext,
+    WeatherHealthRisk,
+    WeatherSnapshot,
+)
+from app.services import location_reference
 
 logger = logging.getLogger(__name__)
 
 WEATHER_CACHE_TTL_MINUTES = 60
 REQUEST_TIMEOUT_SECONDS = 4
 
-# POST-TEST BUG REPORT fix (issues #1/#2): the hard ceiling every async
-# caller waits on (see get_weather_context_async below) — comfortably above
-# the worst realistic case (up to 3 sequential geocode tiers + 1 forecast
-# call, each bounded by REQUEST_TIMEOUT_SECONDS above = ~16s), so a slow but
-# genuinely working lookup still gets to finish, while a lookup that somehow
-# ignores its own timeout (e.g. a DNS resolution stall) can never leave a
-# caller — or the shared event loop, see below — waiting forever.
-WEATHER_ASYNC_TIMEOUT_SECONDS = 18
+# The hard ceiling every async caller waits on (see
+# get_weather_context_async below).
+#
+# This used to be 18s, sized for the worst case of 3 sequential geocode
+# tiers plus a forecast call. That worst case now happens at most ONCE per
+# location, because a resolved coordinate is written back to the
+# `locations` row (see _persist_coordinates) instead of being thrown away —
+# every subsequent lookup is a single forecast call. 18 seconds is far too
+# long to leave a dashboard widget spinning for the common path, so the
+# ceiling is now sized for it: one forecast call plus generous headroom.
+# Exceeding it is not an error, it just yields the normal "weather
+# unavailable" state, and the cached/stale-reading fallbacks still apply.
+WEATHER_ASYNC_TIMEOUT_SECONDS = 6
 
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 GEOCODING_URL = "https://geocoding-api.open-meteo.com/v1/search"
+
+# Nominatim (OpenStreetMap's own geocoder) understands a STRUCTURED address
+# -- village, county, state, postcode as separate fields -- which Open-Meteo's
+# place-name search does not. That difference is the whole point: "Gandamguda,
+# Ranga Reddy" is ambiguous and a name search silently picks one, whereas
+# village + locality + PIN narrows to the actual place. Same OpenStreetMap
+# data the map already renders, so the marker and the basemap agree.
+#
+# Nominatim's usage policy requires a descriptive User-Agent identifying the
+# application, and asks for no more than one request per second. Both are
+# honoured below. Volume is tiny in any case: a resolved coordinate is
+# written back to the row, so a location is geocoded once, ever.
+NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
+NOMINATIM_USER_AGENT = "SIH2026-LivestockHealthSurveillance/1.0 (livestock health surveillance; contact via project repository)"
+_NOMINATIM_MIN_INTERVAL_SECONDS = 1.1
+
+# Wall-clock ceiling on the whole geocoding ladder. Without it, a slow
+# provider could eat the entire WEATHER_ASYNC_TIMEOUT_SECONDS budget and the
+# request would be cut off BEFORE reaching the offline state-centroid
+# fallback -- reintroducing the "weather unavailable" bug by way of a
+# timeout. Once this is spent, the ladder stops calling the network and
+# takes the offline tier, which always produces a coordinate.
+_GEOCODE_BUDGET_SECONDS = 3.5
+_GEOCODE_CALL_TIMEOUT_SECONDS = 2.5
+
+# How many STRUCTURED lookups to spend on one location. Two, because the
+# structured tiers are ordered most-specific-first: the first is the fullest
+# address we have and the second is the best single fallback for it. Going
+# further trades real latency (each one waits out the rate limit) for
+# steadily worse answers, and the free-text ladder below covers the rest.
+_MAX_STRUCTURED_ATTEMPTS = 2
 
 UNAVAILABLE_MESSAGE = "Weather data is not available for this location right now."
 
@@ -134,6 +193,19 @@ HEAT_STRESS_TEMP_C = 35.0
 HIGH_HUMIDITY_PERCENT = 80.0
 HEAVY_RAINFALL_MM = 4.0
 
+# Thresholds for the weather-linked HEALTH RISK notes (see
+# _health_risks_for). Separate constants from the care advisories above
+# because they answer a different question: not "what should I do about the
+# weather" but "what should I keep an eye on in my animals while it is like
+# this". Set conservatively -- these fire on genuinely notable conditions,
+# not on an ordinary warm afternoon, because a farmer who sees a warning
+# every single day stops reading them.
+COLD_STRESS_TEMP_C = 10.0
+# Warm AND humid together is the combination that favours vector activity
+# and skin/udder problems; either one alone is unremarkable.
+VECTOR_ACTIVITY_TEMP_C = 28.0
+VECTOR_ACTIVITY_HUMIDITY_PERCENT = 75.0
+
 # This project targets India (SIH 2026; English/Telugu/Hindi). `locations`
 # has no `country` column, so this is used only as free-text disambiguation
 # in geocoding queries (e.g. distinguishing a state name that also exists
@@ -156,17 +228,24 @@ def _parse_timestamp(value) -> datetime:
     return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
 
 
-def _http_get_json(url: str, params: dict) -> Optional[dict]:
+def _http_get_json(url: str, params: dict, headers: Optional[Dict[str, str]] = None, timeout: Optional[float] = None):
     """Best-effort GET-JSON. Returns None on ANY failure — bad network,
-    timeout, non-200, or a response that isn't valid JSON — never raises."""
+    timeout, non-200, or a response that isn't valid JSON — never raises.
+
+    `headers` exists because Nominatim requires a descriptive User-Agent and
+    returns 403 without one. `timeout` overrides the module default for the
+    geocoding calls, which sit inside a wall-clock budget (see
+    _GEOCODE_BUDGET_SECONDS) and must not be allowed to eat all of it.
+    """
     query = urllib.parse.urlencode(params)
+    request = urllib.request.Request(f"{url}?{query}", headers=headers or {})
     try:
-        with urllib.request.urlopen(f"{url}?{query}", timeout=REQUEST_TIMEOUT_SECONDS) as resp:
+        with urllib.request.urlopen(request, timeout=timeout or REQUEST_TIMEOUT_SECONDS) as resp:
             if resp.status != 200:
                 return None
             return json.loads(resp.read().decode("utf-8"))
     except (urllib.error.URLError, TimeoutError, ValueError, json.JSONDecodeError, OSError):
-        logger.info("Weather provider request failed: %s", url, exc_info=True)
+        logger.info("Geocoding/weather provider request failed: %s", url, exc_info=True)
         return None
 
 
@@ -194,43 +273,259 @@ def _geocode(query: str) -> Optional[Tuple[float, float]]:
         return None
 
 
-def _geocode_candidate_queries(location_row: dict) -> List[str]:
-    """Progressively broader queries to try, in order -- see this module's
-    docstring. A blank/missing field is simply skipped rather than leaving a
-    stray comma in the query text."""
+# How precise a location's coordinate actually is. Stored on the row
+# (`locations.coordinate_precision`) and carried through to the UI so a
+# state-centroid coordinate is never presented as a village's own position.
+PRECISION_EXACT = "EXACT"
+PRECISION_DISTRICT = "DISTRICT"
+PRECISION_STATE = "STATE"
+_VALID_PRECISIONS = (PRECISION_EXACT, PRECISION_DISTRICT, PRECISION_STATE)
+
+
+class ResolvedCoordinates(NamedTuple):
+    latitude: float
+    longitude: float
+    precision: str
+
+
+_last_nominatim_call = 0.0
+
+
+def _nominatim_search(params: dict) -> Optional[Tuple[float, float]]:
+    """One Nominatim lookup, rate-limited to their published policy.
+
+    Returns the top result's coordinates, or None. Never raises: like every
+    other network call in this module, a failure here degrades to the next
+    tier rather than to an error.
+    """
+    global _last_nominatim_call
+    elapsed = time.monotonic() - _last_nominatim_call
+    if elapsed < _NOMINATIM_MIN_INTERVAL_SECONDS:
+        time.sleep(_NOMINATIM_MIN_INTERVAL_SECONDS - elapsed)
+    _last_nominatim_call = time.monotonic()
+
+    data = _http_get_json(
+        NOMINATIM_URL,
+        {**params, "format": "json", "limit": 1, "countrycodes": "in", "addressdetails": 0},
+        headers={"User-Agent": NOMINATIM_USER_AGENT, "Accept": "application/json"},
+        timeout=_GEOCODE_CALL_TIMEOUT_SECONDS,
+    )
+    if not isinstance(data, list) or not data:
+        return None
+    try:
+        return float(data[0]["lat"]), float(data[0]["lon"])
+    except (KeyError, IndexError, TypeError, ValueError):
+        return None
+
+
+def _structured_address_queries(location_row: dict) -> List[Tuple[dict, str]]:
+    """Nominatim STRUCTURED queries, most specific first.
+
+    This is the tier that fixes "the plotted location is not the one I
+    intended". A place-name search given "Gandamguda, Ranga Reddy" has
+    several real candidates and picks one; a structured query carrying the
+    locality and the PIN code narrows to the actual place. Ordering matters:
+    each step drops the least reliable field rather than the most specific
+    one, so the first hit is the most precise answer available.
+    """
     village = (location_row.get("village") or "").strip()
+    locality = (location_row.get("locality") or "").strip()
+    block = (location_row.get("block") or "").strip()
     district = (location_row.get("district") or "").strip()
     state = (location_row.get("state") or "").strip()
+    pincode = location_reference.normalize_pincode(location_row.get("pincode"))
 
-    queries: List[str] = []
+    base = {"country": _COUNTRY_HINT}
+    if state:
+        base["state"] = state
+    if district:
+        base["county"] = district
+
+    queries: List[Tuple[dict, str]] = []
+
+    # 1. Everything we have. `street` is where Nominatim expects the most
+    #    local descriptor, so the locality goes there and the village stays
+    #    the settlement.
+    if village and (locality or pincode):
+        full = {**base, "city": village}
+        if locality:
+            full["street"] = locality
+        if pincode:
+            full["postalcode"] = pincode
+        queries.append((full, PRECISION_EXACT))
+
+    # 2. PIN + village, dropping the locality. A PIN code is a strong,
+    #    unambiguous signal on its own and survives a misspelt locality.
+    if village and pincode:
+        queries.append(({**base, "city": village, "postalcode": pincode}, PRECISION_EXACT))
+
+    # 3. Village within its block/mandal, for addresses with no PIN.
+    if village and block:
+        queries.append(({**base, "city": village, "street": block}, PRECISION_EXACT))
+
+    # 4. Village within its district/state.
     if village:
-        # 1. The specific village, bare -- geocoders match a real, indexed
-        #    place name best on its own, without extra hierarchy text.
-        queries.append(village)
-    if village and (district or state):
-        # 2. The same village, qualified by its wider administrative area,
-        #    in case tier 1 was too ambiguous (matched the wrong place).
-        queries.append(", ".join(filter(None, [village, district, state, _COUNTRY_HINT])))
-    if district or state:
-        # 3. Village dropped entirely -- most small/rural villages aren't in
-        #    the geocoding database on their own, but their district almost
-        #    always is, so this is the tier most likely to actually resolve.
-        queries.append(", ".join(filter(None, [district, state, _COUNTRY_HINT])))
+        queries.append(({**base, "city": village}, PRECISION_EXACT))
+
+    # 5. The PIN code alone still identifies a real delivery area — coarser
+    #    than a village but far better than a district centroid.
+    if pincode:
+        queries.append(({**base, "postalcode": pincode}, PRECISION_EXACT))
+
     return queries
 
 
-def _resolve_coordinates(location_row: dict) -> Optional[Tuple[float, float]]:
+def _geocode_candidate_queries(location_row: dict) -> List[Tuple[str, str]]:
+    """Open-Meteo free-text (query, precision) pairs, progressively broader.
+
+    The fallback provider, tried after the structured tiers above. A
+    blank/missing field is skipped rather than leaving a stray comma in the
+    query text. The precision travels with the query because a hit on the
+    district tier is a DISTRICT coordinate, not this village's own position,
+    and the difference has to survive all the way to the map and the weather
+    card.
+    """
+    village = (location_row.get("village") or "").strip()
+    locality = (location_row.get("locality") or "").strip()
+    district = (location_row.get("district") or "").strip()
+    state = (location_row.get("state") or "").strip()
+
+    queries: List[Tuple[str, str]] = []
+    if locality and village:
+        # The locality is often the name actually indexed for a settlement
+        # that has grown into a city's outskirts, so try it qualified first.
+        queries.append((", ".join(filter(None, [locality, district, state, _COUNTRY_HINT])), PRECISION_EXACT))
+    if village:
+        # The specific village, bare -- a place-name geocoder matches a real,
+        # indexed name best on its own, without extra hierarchy text.
+        queries.append((village, PRECISION_EXACT))
+    if village and (district or state):
+        # The same village, qualified by its wider administrative area, in
+        # case the bare name was too ambiguous (matched the wrong place).
+        queries.append((", ".join(filter(None, [village, district, state, _COUNTRY_HINT])), PRECISION_EXACT))
+    if district and state:
+        # The district as a named administrative area. Several Indian
+        # districts are named after their headquarters town, so the bare
+        # name resolves where the qualified string does not.
+        queries.append((district, PRECISION_DISTRICT))
+    if district or state:
+        # Village dropped entirely -- most small/rural villages aren't in a
+        # place-name database on their own, but their district usually is.
+        queries.append((", ".join(filter(None, [district, state, _COUNTRY_HINT])), PRECISION_DISTRICT))
+    if state:
+        # The state alone, as a last network tier before the offline
+        # fallback.
+        queries.append((", ".join([state, _COUNTRY_HINT]), PRECISION_STATE))
+    return queries
+
+
+def _state_centroid_coordinates(location_row: dict) -> Optional[ResolvedCoordinates]:
+    """The bundled, published centroid for this location's state.
+
+    THE RELIABILITY FLOOR, and the reason weather stopped saying "not
+    available for this location right now" for perfectly real addresses.
+    Every tier above it depends on an external geocoder recognising a place
+    name, and small Indian villages routinely are not indexed -- Gandamguda
+    in Ranga Reddy had never once resolved, so that farmer had never seen
+    weather at all.
+
+    This tier needs no network and cannot fail for a location whose state is
+    one of India's 36 states/UTs. The coordinate is a real published centroid
+    from `app/data/india_admin.json` (see location_reference.state_centroid),
+    never invented -- and it is labelled STATE, so nothing downstream can
+    mistake it for the village's own position.
+    """
+    centroid = location_reference.state_centroid(location_row.get("state"))
+    if centroid is None:
+        return None
+    return ResolvedCoordinates(centroid[0], centroid[1], PRECISION_STATE)
+
+
+def _persist_coordinates(location_id: Optional[str], coords: ResolvedCoordinates) -> None:
+    """Write freshly resolved coordinates back onto the `locations` row.
+
+    PERFORMANCE: the ladder below costs up to five sequential external HTTP
+    calls, and this module originally never stored what it resolved -- so
+    every time the weather cache went stale (hourly) the same village was
+    geocoded from scratch again, on the user's critical path. Coordinates for
+    a fixed administrative place do not change, so this turns that ladder
+    into a once-per-location cost. It is also what gives the geospatial map
+    something to plot.
+
+    Best-effort and non-fatal, like everything else in this module: if the
+    write fails, the only consequence is that the next lookup resolves again.
+    It only ever FILLS IN an empty column -- the update is conditional on
+    latitude being null, so a coordinate someone entered deliberately is
+    never overwritten by an approximate one.
+    """
+    if not location_id:
+        return
+    try:
+        supabase = get_supabase_admin()
+        supabase.table("locations").update(
+            {
+                "latitude": coords.latitude,
+                "longitude": coords.longitude,
+                "coordinate_precision": coords.precision,
+            }
+        ).eq("id", location_id).is_("latitude", "null").execute()
+    except Exception:  # noqa: BLE001 - caching coordinates is never worth failing a request over
+        logger.info("Could not persist resolved coordinates for location %s", location_id, exc_info=True)
+
+
+def _resolve_coordinates(location_row: dict, location_id: Optional[str] = None) -> Optional[ResolvedCoordinates]:
+    """Coordinates for a location, with how precise they are.
+
+    Stored coordinates first; then the progressive geocoding ladder; then the
+    offline state centroid, which cannot fail for a real Indian address. The
+    result is written back so this only ever happens once per location.
+
+    Returns None only when the row has no stored coordinate, nothing
+    geocodes, AND the state is not one this project's reference data knows --
+    i.e. genuinely not a resolvable Indian address (a demo/test row, or a
+    typo no canonicalization could fix).
+    """
     lat, lon = location_row.get("latitude"), location_row.get("longitude")
     if lat is not None and lon is not None:
         try:
-            return float(lat), float(lon)
+            stored_precision = location_row.get("coordinate_precision")
+            precision = stored_precision if stored_precision in _VALID_PRECISIONS else PRECISION_EXACT
+            return ResolvedCoordinates(float(lat), float(lon), precision)
         except (TypeError, ValueError):
             pass
-    for query in _geocode_candidate_queries(location_row):
-        coords = _geocode(query)
-        if coords is not None:
-            return coords
-    return None
+
+    deadline = time.monotonic() + _GEOCODE_BUDGET_SECONDS
+
+    def _budget_left() -> bool:
+        return time.monotonic() < deadline
+
+    def _accept(point, precision: str) -> ResolvedCoordinates:
+        resolved = ResolvedCoordinates(point[0], point[1], precision)
+        _persist_coordinates(location_id or location_row.get("id"), resolved)
+        return resolved
+
+    # Structured first: this is what distinguishes one Gandamguda from
+    # another. Only reached when the address actually carries something to
+    # be specific with (see _structured_address_queries).
+    for params, precision in _structured_address_queries(location_row)[:_MAX_STRUCTURED_ATTEMPTS]:
+        if not _budget_left():
+            break
+        point = _nominatim_search(params)
+        if point is not None:
+            return _accept(point, precision)
+
+    # Then the free-text provider, progressively broader.
+    for query, precision in _geocode_candidate_queries(location_row):
+        if not _budget_left():
+            break
+        point = _geocode(query)
+        if point is not None:
+            return _accept(point, precision)
+
+    coords = _state_centroid_coordinates(location_row)
+    if coords is not None:
+        _persist_coordinates(location_id or location_row.get("id"), coords)
+    return coords
 
 
 def _fetch_forecast(lat: float, lon: float) -> Optional[dict]:
@@ -248,10 +543,10 @@ def _fetch_forecast(lat: float, lon: float) -> Optional[dict]:
 
 
 def _fetch_live_snapshot(location_id: str, location_row: dict) -> Optional[WeatherSnapshot]:
-    coords = _resolve_coordinates(location_row)
+    coords = _resolve_coordinates(location_row, location_id)
     if coords is None:
         return None
-    current = _fetch_forecast(*coords)
+    current = _fetch_forecast(coords.latitude, coords.longitude)
     if current is None:
         return None
 
@@ -279,6 +574,13 @@ def _fetch_live_snapshot(location_id: str, location_row: dict) -> Optional[Weath
         rainfall_mm=_as_float(current.get("precipitation")),
         weather_condition=condition,
         observed_at=observed_at,
+        # This IS a live reading for this location -- but only as precise as
+        # the coordinate it was fetched for. When the village itself could
+        # not be geocoded and a district or state coordinate was used, say
+        # so, exactly as the borrowed-reading tiers do (see _nearby_snapshot
+        # and FarmerWeatherCard's "approximate" note). A reading fetched for
+        # a state centroid must never be shown as this village's own weather.
+        source=coords.precision,
     )
 
 
@@ -464,6 +766,304 @@ def _advisories_for(snapshot: WeatherSnapshot) -> List[EnvironmentalAdvisory]:
     return advisories
 
 
+def _health_risks_for(snapshot: WeatherSnapshot) -> List[WeatherHealthRisk]:
+    """Livestock health risks that current conditions may favour.
+
+    Rule-based and explainable, in exactly the same style as the triage and
+    surveillance engines: plain numeric thresholds, each producing one
+    hedged sentence plus the reading that triggered it.
+
+    THREE THINGS THIS DELIBERATELY IS NOT:
+      * It is not a diagnosis. Every message is phrased as possibility
+        ("may increase the risk of", "monitor for"), never as a finding.
+      * It is not fed by, and does not feed, the triage or surveillance
+        engines. Weather never moves an animal's or a village's risk level.
+      * It is not padded. When conditions are unremarkable this returns an
+        empty list, and the UI says conditions look normal rather than
+        inventing something to display.
+
+    The associations below are general, widely-taught livestock husbandry
+    (wet ground and foot problems; heat and reduced intake; warm humid air
+    and biting insects) -- not a claim about any specific outbreak.
+    """
+    risks: List[WeatherHealthRisk] = []
+    temperature = snapshot.temperature_c
+    humidity = snapshot.humidity_percent
+    rainfall = snapshot.rainfall_mm
+
+    if rainfall is not None and rainfall >= HEAVY_RAINFALL_MM:
+        risks.append(
+            WeatherHealthRisk(
+                code="WET_GROUND_FOOT_HEALTH",
+                title="Wet ground conditions",
+                message=(
+                    "Prolonged wet, muddy standing areas may increase the risk of foot rot and "
+                    "lameness. Monitor animals for limping or reluctance to walk, and try to keep "
+                    "a dry area available for them to stand."
+                ),
+                because=f"About {rainfall:.1f} mm of recent rainfall.",
+            )
+        )
+        risks.append(
+            WeatherHealthRisk(
+                code="STANDING_WATER_CONTAMINATION",
+                title="Standing water",
+                message=(
+                    "Runoff and standing water can contaminate drinking sources, which may increase "
+                    "the risk of digestive upsets and waterborne illness. Preventive attention to "
+                    "clean drinking water may be useful."
+                ),
+                because=f"About {rainfall:.1f} mm of recent rainfall.",
+            )
+        )
+
+    if temperature is not None and temperature >= HEAT_STRESS_TEMP_C:
+        risks.append(
+            WeatherHealthRisk(
+                code="HEAT_STRESS",
+                title="Heat stress",
+                message=(
+                    "Conditions may increase the risk of heat stress. Monitor livestock for rapid "
+                    "breathing, drooling, or reduced feed intake, and make sure shade and water are "
+                    "available through the hottest part of the day."
+                ),
+                because=f"Temperature around {temperature:.0f}°C.",
+            )
+        )
+
+    if temperature is not None and temperature <= COLD_STRESS_TEMP_C:
+        risks.append(
+            WeatherHealthRisk(
+                code="COLD_STRESS_RESPIRATORY",
+                title="Cold conditions",
+                message=(
+                    "Cold and draughty housing may increase the risk of respiratory problems, "
+                    "particularly in young or weak animals. Monitor for coughing or nasal "
+                    "discharge and check bedding and wind protection."
+                ),
+                because=f"Temperature around {temperature:.0f}°C.",
+            )
+        )
+
+    if (
+        temperature is not None
+        and humidity is not None
+        and temperature >= VECTOR_ACTIVITY_TEMP_C
+        and humidity >= VECTOR_ACTIVITY_HUMIDITY_PERCENT
+    ):
+        risks.append(
+            WeatherHealthRisk(
+                code="VECTOR_ACTIVITY",
+                title="Warm, humid conditions",
+                message=(
+                    "Warm humid weather typically increases mosquito, tick and fly activity, which "
+                    "may raise the risk of vector-borne disease. Monitor animals for unusual "
+                    "clustering of bites, fever or listlessness, and consider your usual vector "
+                    "control measures."
+                ),
+                because=f"Temperature around {temperature:.0f}°C with humidity around {humidity:.0f}%.",
+            )
+        )
+
+    if humidity is not None and humidity >= HIGH_HUMIDITY_PERCENT:
+        risks.append(
+            WeatherHealthRisk(
+                code="HUMID_SKIN_UDDER",
+                title="Persistent damp",
+                message=(
+                    "Persistently damp bedding and coats may increase the risk of skin conditions "
+                    "and udder infections. Preventive attention to dry bedding and clean, dry "
+                    "udders before milking may be useful."
+                ),
+                because=f"Humidity around {humidity:.0f}%.",
+            )
+        )
+
+    return risks
+
+
+# ---------------------------------------------------------------------------
+# Environmental TRENDS (official surveillance context)
+#
+# Everything above this line answers "what is the weather at one location
+# right now" — the farmer's question. Everything below answers "what have
+# environmental conditions been doing across a jurisdiction over the same
+# window as the disease trends" — the official's question. Same stored
+# observations, same risk thresholds, aggregated instead of instantaneous.
+#
+# Three rules keep this from becoming decorative or dishonest:
+#
+#   1. NO INVENTED DAYS. A day with no observation is omitted, never
+#      emitted as zero. The report-count chart beside it zero-fills quite
+#      correctly (a day with no reports had zero reports); a day with no
+#      thermometer reading did not have a temperature of zero.
+#   2. NO INVENTED TOTALS. Rainfall is reported as the largest single
+#      reading that day, not a sum across observations that each already
+#      describe "recent rainfall" for their own location.
+#   3. COVERAGE IS REPORTED, NOT HIDDEN. Environmental history in this
+#      system accumulates only as weather is actually looked up, so early
+#      on it is genuinely thin. The counts travel with the data so the UI
+#      can say so, rather than drawing a confident line through two points.
+#
+# And the standing rule from the rest of this module still holds: none of
+# this feeds the triage or surveillance engines. Weather never moves an
+# animal's triage level or a village's community risk. An outbreak signal
+# has to come from reports.
+# ---------------------------------------------------------------------------
+
+NO_ENVIRONMENT_HISTORY_MESSAGE = (
+    "No environmental readings have been recorded for this jurisdiction yet. "
+    "Weather history builds up as locations are looked up."
+)
+
+# Cap on how many distinct sky conditions the condition mix reports. Beyond
+# this the tail is noise ("Mostly clear" vs "Clear" vs "Fair") rather than
+# signal for a surveillance reader.
+ENVIRONMENT_CONDITION_LIMIT = 6
+
+
+def _mean(values: List[float]) -> Optional[float]:
+    if not values:
+        return None
+    return round(sum(values) / len(values), 1)
+
+
+def _as_float(value) -> Optional[float]:
+    """Supabase returns `numeric` columns as strings often enough that this
+    has to be defensive. A value that will not parse is treated as absent —
+    never as zero, which would silently drag every average down."""
+    if value is None:
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def summarize_environment_history(
+    rows: List[dict],
+    window_days: int,
+    jurisdiction_location_count: Optional[int] = None,
+) -> EnvironmentalTrends:
+    """Turn raw `weather_observations` rows into official-facing trends.
+
+    Deliberately PURE: it takes rows and returns a model, touching no
+    database and no network, so the aggregation rules above are directly
+    testable without any of the fetch/cache/fallback machinery around them.
+    The caller (official_service.get_environmental_trends) owns fetching and
+    jurisdiction scoping; this owns the arithmetic and the honesty rules.
+    """
+    by_date: Dict[str, Dict[str, list]] = {}
+    condition_counts: Dict[str, int] = {}
+    observed_locations = set()
+    # code -> {title, message, dates:set, locations:set}
+    risk_index: Dict[str, dict] = {}
+
+    for row in rows:
+        location_id = row.get("location_id")
+        raw_observed_at = row.get("observed_at")
+        if raw_observed_at is None:
+            continue
+        try:
+            observed_at = _parse_timestamp(raw_observed_at)
+        except (TypeError, ValueError):
+            # A row we cannot place in time cannot contribute to a trend.
+            continue
+
+        date_key = observed_at.date().isoformat()
+        bucket = by_date.setdefault(
+            date_key, {"temperatures": [], "humidities": [], "rainfalls": [], "locations": set(), "count": 0}
+        )
+        bucket["count"] += 1
+        if location_id:
+            bucket["locations"].add(location_id)
+            observed_locations.add(location_id)
+
+        temperature = _as_float(row.get("temperature"))
+        humidity = _as_float(row.get("humidity"))
+        rainfall = _as_float(row.get("rainfall"))
+        if temperature is not None:
+            bucket["temperatures"].append(temperature)
+        if humidity is not None:
+            bucket["humidities"].append(humidity)
+        if rainfall is not None:
+            bucket["rainfalls"].append(rainfall)
+
+        condition = row.get("weather_condition")
+        if condition:
+            condition_counts[condition] = condition_counts.get(condition, 0) + 1
+
+        # Re-use the EXACT thresholds the farmer-facing advisory uses, rather
+        # than a second copy that could drift away from it. One rule set,
+        # two presentations.
+        snapshot = WeatherSnapshot(
+            location_id=location_id or "",
+            temperature_c=temperature,
+            humidity_percent=humidity,
+            rainfall_mm=rainfall,
+            weather_condition=condition,
+            observed_at=observed_at,
+        )
+        for risk in _health_risks_for(snapshot):
+            entry = risk_index.setdefault(
+                risk.code,
+                {"title": risk.title, "message": risk.message, "dates": set(), "locations": set()},
+            )
+            entry["dates"].add(date_key)
+            if location_id:
+                entry["locations"].add(location_id)
+
+    daily = [
+        DailyEnvironment(
+            date=date_key,
+            avg_temperature_c=_mean(bucket["temperatures"]),
+            min_temperature_c=min(bucket["temperatures"]) if bucket["temperatures"] else None,
+            max_temperature_c=max(bucket["temperatures"]) if bucket["temperatures"] else None,
+            avg_humidity_percent=_mean(bucket["humidities"]),
+            # Largest single reading, never a sum — see rule 2 above.
+            max_rainfall_mm=max(bucket["rainfalls"]) if bucket["rainfalls"] else None,
+            observation_count=bucket["count"],
+            location_count=len(bucket["locations"]),
+        )
+        for date_key, bucket in sorted(by_date.items())
+    ]
+
+    condition_distribution = [
+        EnvironmentalConditionCount(condition=condition, count=count)
+        for condition, count in sorted(condition_counts.items(), key=lambda kv: (-kv[1], kv[0]))[
+            :ENVIRONMENT_CONDITION_LIMIT
+        ]
+    ]
+
+    # Most persistent first: days present, then how widely it was seen. A
+    # condition that held for three weeks across four villages is the one an
+    # official should read against their disease trend.
+    risk_trends = [
+        EnvironmentalRiskTrend(
+            code=code,
+            title=entry["title"],
+            message=entry["message"],
+            days_present=len(entry["dates"]),
+            location_count=len(entry["locations"]),
+            first_seen=min(entry["dates"]),
+            last_seen=max(entry["dates"]),
+        )
+        for code, entry in risk_index.items()
+    ]
+    risk_trends.sort(key=lambda r: (-r.days_present, -r.location_count, r.code))
+
+    return EnvironmentalTrends(
+        window_days=window_days,
+        daily=daily,
+        condition_distribution=condition_distribution,
+        risk_trends=risk_trends,
+        observation_count=sum(b["count"] for b in by_date.values()),
+        observed_location_count=len(observed_locations),
+        jurisdiction_location_count=jurisdiction_location_count,
+        unavailable_reason=None if by_date else NO_ENVIRONMENT_HISTORY_MESSAGE,
+    )
+
+
 def get_weather_context(location_id: str) -> WeatherContext:
     """Top-level entry point used by both new endpoints. Never raises."""
     try:
@@ -474,7 +1074,12 @@ def get_weather_context(location_id: str) -> WeatherContext:
 
     if snapshot is None:
         return WeatherContext(location_id=location_id, weather=None, advisories=[], unavailable_reason=UNAVAILABLE_MESSAGE)
-    return WeatherContext(location_id=location_id, weather=snapshot, advisories=_advisories_for(snapshot))
+    return WeatherContext(
+        location_id=location_id,
+        weather=snapshot,
+        advisories=_advisories_for(snapshot),
+        health_risks=_health_risks_for(snapshot),
+    )
 
 
 async def get_weather_context_async(location_id: str) -> WeatherContext:

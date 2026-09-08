@@ -227,7 +227,7 @@ export default function SignupPage() {
         <p className="section-hint">{t('auth.signup.addressHint')}</p>
         <AddressFields value={address} onChange={setAddress} />
 
-        <RoleCoverageFields role={role} value={coverage} onChange={setCoverage} />
+        <RoleCoverageFields role={role} value={coverage} onChange={setCoverage} state={address.state} />
 
         {error && <Alert variant="error">{error}</Alert>}
         <button type="submit" disabled={submitting}>

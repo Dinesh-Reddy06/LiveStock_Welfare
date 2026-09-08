@@ -61,7 +61,25 @@
 
   --sidebar-width: 232px;
   --header-height: 64px;
-  --content-max-width: 1080px;
+  /* MEASURE SCALE. Three widths, one rule: how wide a page gets is decided
+     by what is on it, and every one of them is centred.
+
+       --content-max-width   dashboards, analytics, tables, the map. Wide,
+                             because a six-column surveillance table with
+                             500px of dead space either side is not "clean",
+                             it is wasted screen.
+       --measure-detail      one record under review: a case, an alert, a
+                             report. Wide enough for a media grid and a
+                             timeline side by side, narrow enough to read.
+       --measure-form        a form or a block of prose. Bounded by reading
+                             comfort, not by the viewport.
+
+     The bug this replaces: .page-narrow was 640px with no auto margin, so
+     every case-review and detail page hugged the left edge of a 1080px
+     column and left the rest of the screen empty. */
+  --content-max-width: 1320px;
+  --measure-detail: 1024px;
+  --measure-form: 660px;
 }
 
 /* =========================================================================
@@ -384,8 +402,21 @@ textarea:focus-visible,
   gap: 1.25rem;
 }
 
+/* Forms and prose. Centred — see the measure scale in the tokens above. */
 .page-narrow {
-  max-width: 640px;
+  max-width: var(--measure-form);
+  margin-inline: auto;
+  width: 100%;
+}
+
+/* One record under review: a case, an alert, a report, an animal's history.
+   These carry tables, media grids and timelines, so they need real width —
+   but they are still one record, so they stay bounded and centred rather
+   than stretching across a dashboard-width column. */
+.page-detail {
+  max-width: var(--measure-detail);
+  margin-inline: auto;
+  width: 100%;
 }
 
 .page-header-row {
@@ -1326,70 +1357,118 @@ button:disabled {
 }
 
 /* =========================================================================
-   Environmental context (Phase 7: weather & advisories)
+   Environmental TRENDS (Official Trends & Analytics)
+
+   The official surveillance view of weather. Visually a chart block, not a
+   weather widget -- that distinction is the whole point of the card (see
+   EnvironmentalTrendsCard.tsx). The temperature strip shows a daily
+   min/max range floating at its real position on a shared scale, so a gap
+   in the series reads as a gap rather than as a flat stretch.
    ========================================================================= */
-.weather-stat-row {
+.environment-coverage {
   display: flex;
-  flex-wrap: wrap;
-  gap: 1.5rem;
-  margin-bottom: 0.85rem;
-}
-
-.weather-stat {
-  display: flex;
-  flex-direction: column;
-}
-
-.weather-stat-value {
-  font-size: 1.2rem;
-  font-weight: 700;
-  color: var(--color-accent-700);
-  line-height: 1.2;
-}
-
-.weather-stat-label {
-  font-size: 0.78rem;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0 0 0.9rem;
+  font-size: 0.82rem;
   color: var(--color-text-muted);
+}
+
+.environment-block {
+  margin-bottom: 1.1rem;
+}
+
+.environment-block:last-of-type {
+  margin-bottom: 0.5rem;
+}
+
+.environment-subheading {
+  margin: 0 0 0.45rem;
+  font-size: 0.9rem;
   font-weight: 600;
 }
 
-.weather-advisory-list {
+.environment-range-strip {
+  position: relative;
   display: flex;
-  flex-direction: column;
-  gap: 0.6rem;
+  align-items: flex-end;
+  gap: 2px;
+  height: 110px;
+  padding: 0.35rem 0;
+  border-bottom: 1px solid var(--color-border);
 }
 
-.weather-advisory-list li {
+.environment-range-col {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 3px;
+  height: 100%;
+}
+
+.environment-range-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  border-radius: 3px;
+  background: linear-gradient(180deg, var(--color-accent-500, #d9a441), var(--color-primary-500, #3f8f5f));
+}
+
+.environment-range-axis {
   display: flex;
-  align-items: flex-start;
-  gap: 0.55rem;
-  background: var(--color-medium-tint);
-  border: 1px solid var(--color-medium);
-  border-radius: var(--radius-md);
-  padding: 0.65rem 0.85rem;
+  justify-content: space-between;
+  margin-top: 0.3rem;
+  font-size: 0.75rem;
+  color: var(--color-text-muted);
 }
 
-.weather-advisory-list li .icon {
-  margin-top: 0.2rem;
-  color: var(--color-medium);
-  flex-shrink: 0;
+.environment-risk-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.7rem;
 }
 
-.weather-advisory-list li strong {
-  display: block;
-  font-size: 0.88rem;
-  color: var(--color-text);
+.environment-risk-item {
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-surface-muted, transparent);
 }
 
-.weather-advisory-list li p {
-  margin: 0.15rem 0 0;
+.environment-risk-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.environment-risk-head h4 {
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+.environment-risk-meta {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--color-text-muted);
+}
+
+.environment-risk-message {
+  margin: 0.3rem 0 0;
   font-size: 0.85rem;
+}
+
+.environment-risk-window {
+  margin: 0.25rem 0 0;
+  font-size: 0.75rem;
   color: var(--color-text-muted);
 }
 
 /* Farmer Dashboard's simple "weather app" style card (Phase 7 polish) —
-   deliberately its own compact look, distinct from EnvironmentalContextCard
-   (the fuller report/case/alert card above), per "resemble the simple
+   deliberately its own compact look, distinct from the official
+   EnvironmentalTrendsCard, per "resemble the simple
    information style users expect from a weather application". */
 .weather-hero-card {
   background: linear-gradient(135deg, var(--color-accent-50), var(--color-surface));
@@ -1877,11 +1956,190 @@ button:disabled {
   border: 1px solid var(--color-border);
 }
 
+/* The whole tile is the open-full-size control. A button rather than a
+   click handler on the image, so it is keyboard reachable and announced. */
+.media-tile-open {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0 !important;
+  border: none;
+  background: none;
+  cursor: zoom-in;
+  position: relative;
+}
+
+.media-tile-open:focus-visible {
+  outline: 2px solid var(--color-primary-600);
+  outline-offset: 2px;
+}
+
 .media-tile img,
 .media-tile video {
   width: 100%;
   height: 100%;
   object-fit: cover;
+  display: block;
+}
+
+.media-tile-open:hover img,
+.media-tile-open:hover video {
+  transform: scale(1.03);
+}
+
+.media-tile img,
+.media-tile video {
+  transition: transform 0.18s ease;
+}
+
+.media-tile-play {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: white;
+  background: rgba(15, 30, 22, 0.35);
+  pointer-events: none;
+}
+
+/* A signed URL that has expired shows this rather than a broken-image glyph. */
+.media-tile-failed {
+  position: absolute;
+  inset: auto 0 0 0;
+  padding: 0.25rem 0.4rem;
+  font-size: 0.68rem;
+  background: rgba(15, 30, 22, 0.72);
+  color: white;
+}
+
+/* ---------------------------------------------------------------------------
+   Full-size media viewer
+
+   Opened from a tile above. Closes on the ✕, on Escape, and on a backdrop
+   click that both starts and ends on the backdrop. Arrow keys and the side
+   buttons move between items when a case has more than one.
+   --------------------------------------------------------------------------- */
+.media-viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  background: rgba(8, 16, 12, 0.88);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3.5rem 1rem 1.5rem;
+}
+
+.media-viewer-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 1rem;
+  padding: 0.75rem 1rem;
+}
+
+.media-viewer-count {
+  color: rgba(255, 255, 255, 0.85);
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.media-viewer-close,
+.media-viewer-nav {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.14);
+  color: white;
+  cursor: pointer;
+  padding: 0 !important;
+}
+
+.media-viewer-close {
+  width: 40px;
+  height: 40px;
+}
+
+.media-viewer-nav {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 44px;
+  height: 44px;
+}
+
+.media-viewer-close:hover,
+.media-viewer-nav:hover {
+  background: rgba(255, 255, 255, 0.28);
+}
+
+.media-viewer-close:focus-visible,
+.media-viewer-nav:focus-visible {
+  outline: 2px solid white;
+  outline-offset: 2px;
+}
+
+.media-viewer-prev {
+  left: 0.75rem;
+}
+
+/* One chevron icon serves both directions. */
+.media-viewer-prev .icon {
+  transform: rotate(180deg);
+}
+
+.media-viewer-next {
+  right: 0.75rem;
+}
+
+.media-viewer-figure {
+  margin: 0;
+  max-width: min(1100px, 92vw);
+  max-height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.media-viewer-figure img,
+.media-viewer-figure video {
+  max-width: 100%;
+  /* Bounded by the viewport minus the bar, so a tall photo never overflows
+     and the close button always stays reachable. */
+  max-height: calc(100vh - 6rem);
+  object-fit: contain;
+  border-radius: var(--radius-sm);
+  background: #000;
+}
+
+@media (max-width: 560px) {
+  .media-viewer {
+    padding: 3.25rem 0.5rem 1rem;
+  }
+
+  .media-viewer-nav {
+    width: 38px;
+    height: 38px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .media-tile img,
+  .media-tile video {
+    transition: none;
+  }
+
+  .media-tile-open:hover img,
+  .media-tile-open:hover video {
+    transform: none;
+  }
 }
 
 .media-tile-remove {
@@ -2394,4 +2652,398 @@ button:disabled {
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;
+}
+
+/* ---------------------------------------------------------------------------
+   Cold-start splash (components/AppBootSplash.tsx)
+
+   The one full-screen loading state in the app. Everything else loads in
+   place, so this should only ever be seen once, on first paint.
+   --------------------------------------------------------------------------- */
+.app-boot-splash {
+  min-height: 60vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.9rem;
+  color: var(--text-muted, #5b6b60);
+}
+
+.app-boot-splash p {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.app-boot-splash-spinner {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 2.5px solid var(--border, #d8e2da);
+  border-top-color: var(--primary, #14532d);
+  animation: app-boot-spin 0.7s linear infinite;
+}
+
+@keyframes app-boot-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Respect a user's reduced-motion preference: show a static ring instead. */
+@media (prefers-reduced-motion: reduce) {
+  .app-boot-splash-spinner {
+    animation: none;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   Error boundary fallback (components/ErrorBoundary.tsx)
+
+   What a caught render failure looks like. Anything at all is an improvement
+   on the previous behaviour, which was a blank white page.
+   --------------------------------------------------------------------------- */
+.app-error {
+  max-width: var(--measure-form);
+  margin: 3rem auto;
+  padding: 1.5rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.app-error h1 {
+  margin: 0 0 0.5rem;
+  font-size: 1.15rem;
+}
+
+.app-error p {
+  margin: 0 0 1rem;
+  color: var(--color-text-muted);
+}
+
+.app-error-actions {
+  display: flex;
+  gap: 0.75rem;
+}
+
+.app-error-details {
+  margin-top: 1.25rem;
+  font-size: 0.8rem;
+  color: var(--color-text-muted);
+}
+
+.app-error-details summary {
+  cursor: pointer;
+}
+
+.app-error-details pre {
+  margin: 0.5rem 0 0;
+  padding: 0.6rem;
+  overflow-x: auto;
+  background: var(--color-surface-muted);
+  border-radius: var(--radius-sm);
+  font-size: 0.75rem;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* ---------------------------------------------------------------------------
+   Route chunk placeholder (components/RouteFallback.tsx)
+
+   Shown while a code-split route's chunk arrives. Deliberately a SHAPE, not
+   a spinner and not the word "Loading": it renders inside the app shell (the
+   header and nav stay put), it holds the content area's height so the page
+   does not collapse and bounce, and it reads as "arriving" rather than
+   "broken". In practice it is rarely seen at all -- Layout warms the current
+   role's chunks during idle time (see utils/lazyRoute.ts).
+   --------------------------------------------------------------------------- */
+.route-fallback {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  min-height: 40vh;
+  padding-top: 0.4rem;
+}
+
+.route-fallback-line,
+.route-fallback-card {
+  display: block;
+  border-radius: 8px;
+  background: linear-gradient(
+    90deg,
+    var(--border, #d8e2da) 25%,
+    var(--surface-muted, #eef3ef) 37%,
+    var(--border, #d8e2da) 63%
+  );
+  background-size: 400% 100%;
+  animation: route-fallback-shimmer 1.4s ease-in-out infinite;
+}
+
+.route-fallback-title {
+  height: 26px;
+  width: min(340px, 60%);
+}
+
+.route-fallback-subtitle {
+  height: 14px;
+  width: min(480px, 85%);
+}
+
+.route-fallback-card {
+  height: 190px;
+  width: 100%;
+  border-radius: 12px;
+}
+
+@keyframes route-fallback-shimmer {
+  0% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0 50%;
+  }
+}
+
+/* A moving shimmer is exactly the kind of animation vestibular disorders
+   react to. Hold it still; the shape alone still communicates "arriving". */
+@media (prefers-reduced-motion: reduce) {
+  .route-fallback-line,
+  .route-fallback-card {
+    animation: none;
+    background: var(--border, #d8e2da);
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   Geospatial risk map (components/IndiaRiskMap.tsx)
+
+   A real Leaflet map on OpenStreetMap tiles. Leaflet needs its container to
+   have an explicit height -- a percentage height collapses to zero and the
+   map renders as a blank strip, which is the single most common way a
+   Leaflet integration "silently fails". Hence the fixed heights below.
+   --------------------------------------------------------------------------- */
+.risk-map {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.risk-map-frame {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  box-shadow: var(--shadow-sm);
+}
+
+.risk-map-canvas {
+  height: 560px;
+  width: 100%;
+  background: var(--color-surface-muted);
+}
+
+/* Leaflet ships its own control/attribution styling; these only align it
+   with the surrounding design system rather than overriding behaviour. */
+.risk-map-canvas .leaflet-control-attribution {
+  font-size: 0.68rem;
+  background: rgba(255, 255, 255, 0.85);
+}
+
+.risk-map-canvas .leaflet-popup-content-wrapper {
+  border-radius: var(--radius-md);
+}
+
+.risk-map-popup h3 {
+  margin: 0;
+  font-size: 0.98rem;
+}
+
+.risk-map-popup-place {
+  margin: 0.1rem 0 0.4rem;
+  font-size: 0.8rem;
+  color: var(--color-text-muted);
+}
+
+.risk-map-popup-band {
+  margin: 0 0 0.5rem;
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.risk-map-popup-stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.35rem 0.9rem;
+  margin: 0;
+}
+
+.risk-map-popup-stats div {
+  display: flex;
+  flex-direction: column;
+}
+
+.risk-map-popup-stats dt {
+  font-size: 0.7rem;
+  color: var(--color-text-muted);
+}
+
+.risk-map-popup-stats dd {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.risk-map-popup-approx {
+  margin: 0.55rem 0 0;
+  padding-top: 0.45rem;
+  border-top: 1px solid var(--color-border);
+  font-size: 0.74rem;
+  color: var(--color-text-muted);
+}
+
+.risk-map-legend-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+
+.risk-map-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.9rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 0.8rem;
+}
+
+.risk-map-legend li {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.risk-map-legend-swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+/* Mirrors the dashed, hollow marker used for an approximate coordinate. */
+.risk-map-legend-ring {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px dashed var(--color-text-subtle);
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.risk-map-legend-note {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0;
+  font-size: 0.76rem;
+  color: var(--color-text-muted);
+}
+
+.risk-map-caption {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--color-text-muted);
+}
+
+.risk-map-unpositioned {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.4rem;
+  margin: 0;
+}
+
+@media (max-width: 720px) {
+  .risk-map-canvas {
+    height: 380px;
+  }
+
+  .risk-map-legend-row {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   Farmer dashboard weather section (FarmerWeatherCard +
+   WeatherHealthRisksCard)
+
+   Weather appears here and nowhere else in the farmer experience. Both cards
+   read one shared cached query and fail independently of the dashboard.
+   --------------------------------------------------------------------------- */
+.weather-section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+@media (max-width: 820px) {
+  .weather-section {
+    grid-template-columns: 1fr;
+  }
+}
+
+.weather-risk-list {
+  list-style: none;
+  margin: 0.75rem 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.weather-risk-item {
+  border-left: 3px solid var(--accent, #d9a441);
+  padding-left: 0.75rem;
+}
+
+.weather-risk-title {
+  margin: 0 0 0.2rem;
+  font-size: 0.92rem;
+}
+
+.weather-risk-message {
+  margin: 0;
+  font-size: 0.88rem;
+  line-height: 1.5;
+}
+
+/* The reading that raised this note — shown so the advice is never
+   unexplained. */
+.weather-risk-because {
+  margin: 0.25rem 0 0;
+  font-size: 0.8rem;
+  color: var(--text-muted, #5b6b60);
+}
+
+.weather-risk-none {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin: 0.75rem 0 0;
+  font-size: 0.9rem;
+  color: var(--text-muted, #5b6b60);
+}
+
+.field-hint {
+  display: block;
+  margin-top: 0.25rem;
+  font-size: 0.78rem;
+  color: var(--text-muted, #5b6b60);
+  font-weight: 400;
 }

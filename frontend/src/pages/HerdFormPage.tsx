@@ -2,13 +2,14 @@ import { type FormEvent, useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 
-import { apiClient, ApiError } from '../api/apiClient'
+import { ApiError } from '../api/apiClient'
+import { useHerd, useSaveHerd } from '../api/hooks'
 import Alert from '../components/Alert'
 import AddressFields, { addressFromLocation, emptyAddress, isAddressComplete } from '../components/AddressFields'
 import Card from '../components/Card'
 import Icon from '../components/Icon'
 import { useAuth } from '../context/AuthContext'
-import type { Address, AnimalType, Herd, HerdInput } from '../types'
+import type { Address, AnimalType, HerdInput } from '../types'
 
 const ANIMAL_TYPES: AnimalType[] = ['CATTLE', 'BUFFALO', 'GOAT', 'SHEEP', 'POULTRY', 'OTHER']
 
@@ -19,8 +20,12 @@ export default function HerdFormPage() {
   const isEditing = Boolean(herdId)
   const navigate = useNavigate()
 
-  const [loading, setLoading] = useState(Boolean(herdId))
-  const [loadError, setLoadError] = useState<string | null>(null)
+  // Same pattern as AnimalFormPage: editing reads the cached herd.
+  const { data: herd, isPending, isError } = useHerd(herdId)
+  const saveHerd = useSaveHerd()
+
+  const loading = Boolean(herdId) && isPending
+  const loadError = isError ? t('herdForm.loadError') : null
 
   const [animalType, setAnimalType] = useState<AnimalType>('CATTLE')
   // req #5 (herds follow the same pattern as animals): free-text, editable,
@@ -29,34 +34,22 @@ export default function HerdFormPage() {
   const [herdName, setHerdName] = useState('')
   const [totalCount, setTotalCount] = useState(1)
 
-  const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
+  const submitting = saveHerd.isPending
 
+  // New herd: prefill from the farmer's own saved address, still editable.
   useEffect(() => {
-    if (!herdId) {
-      if (profile?.address) setAddress(addressFromLocation(profile.address))
-      return
-    }
-    let cancelled = false
-    async function load() {
-      try {
-        const herd = await apiClient.get<Herd>(`/herds/${herdId}`)
-        if (cancelled) return
-        setAnimalType(herd.animal_type)
-        setAddress(addressFromLocation(herd.address))
-        setHerdName(herd.herd_name ?? '')
-        setTotalCount(herd.total_count)
-      } catch {
-        if (!cancelled) setLoadError(t('herdForm.loadError'))
-      } finally {
-        if (!cancelled) setLoading(false)
-      }
-    }
-    void load()
-    return () => {
-      cancelled = true
-    }
-  }, [herdId, profile, t])
+    if (!herdId && profile?.address) setAddress(addressFromLocation(profile.address))
+  }, [herdId, profile])
+
+  // Editing: seed the form once the cached/fetched herd is available.
+  useEffect(() => {
+    if (!herd) return
+    setAnimalType(herd.animal_type)
+    setAddress(addressFromLocation(herd.address))
+    setHerdName(herd.herd_name ?? '')
+    setTotalCount(herd.total_count)
+  }, [herd])
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
@@ -78,19 +71,13 @@ export default function HerdFormPage() {
       total_count: totalCount,
     }
 
-    setSubmitting(true)
     try {
-      if (isEditing && herdId) {
-        await apiClient.put(`/herds/${herdId}`, payload)
-      } else {
-        await apiClient.post('/herds', payload)
-      }
+      await saveHerd.mutateAsync({ herdId, payload })
       navigate('/herds')
     } catch (err) {
-      const message = err instanceof ApiError ? String(err.detail ?? err.message) : t('herdForm.saveFailed')
-      setFormError(message)
-    } finally {
-      setSubmitting(false)
+      setFormError(
+        err instanceof ApiError ? String(err.detail ?? err.message) : t('herdForm.saveFailed'),
+      )
     }
   }
 

@@ -1,14 +1,15 @@
-import { type ChangeEvent, type FormEvent, useCallback, useEffect, useState } from 'react'
+import { type ChangeEvent, type FormEvent, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 
-import { apiClient, ApiError } from '../api/apiClient'
+import { ApiError } from '../api/apiClient'
+import { useOfficialEscalationDetail, useUpdateEscalationStatus } from '../api/hooks'
 import Alert from '../components/Alert'
 import { Badge } from '../components/Badge'
 import Card from '../components/Card'
 import Icon from '../components/Icon'
 import UrgencyBadge from '../components/UrgencyBadge'
-import type { CaseEscalationDetail, EscalationStatus, TriageLevel } from '../types'
+import type { EscalationStatus, TriageLevel } from '../types'
 import { ESCALATION_STATUS_TONE, escalationStatusLabel } from '../utils/recordStatus'
 
 // Only the two forward states an official can move an escalation to — it
@@ -35,55 +36,38 @@ export default function OfficialEscalationDetailPage() {
   const { t } = useTranslation()
   const { escalationId } = useParams<{ escalationId: string }>()
 
-  const [detail, setDetail] = useState<CaseEscalationDetail | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-  const [updatingStatus, setUpdatingStatus] = useState(false)
+  const { data: detail, isPending, isError } = useOfficialEscalationDetail(escalationId)
+  const updateStatus = useUpdateEscalationStatus()
   const [statusError, setStatusError] = useState<string | null>(null)
   const [resolutionNotes, setResolutionNotes] = useState('')
   const [pendingStatus, setPendingStatus] = useState<EscalationStatus | null>(null)
 
-  const load = useCallback(async () => {
-    if (!escalationId) return
-    try {
-      const loaded = await apiClient.get<CaseEscalationDetail>(`/official/escalations/${escalationId}`)
-      setDetail(loaded)
-      setError(null)
-    } catch {
-      setError(t('officialEscalationDetail.loadError'))
-    } finally {
-      setLoading(false)
-    }
-  }, [escalationId, t])
-
-  useEffect(() => {
-    void load()
-  }, [load])
+  const loading = isPending
+  const error = isError ? t('officialEscalationDetail.loadError') : null
+  const updatingStatus = updateStatus.isPending
 
   function handleStatusPick(e: ChangeEvent<HTMLSelectElement>) {
-    const status = e.target.value as EscalationStatus
-    setPendingStatus(status)
+    setPendingStatus(e.target.value as EscalationStatus)
   }
 
   async function handleStatusSubmit(e: FormEvent) {
     e.preventDefault()
     if (!escalationId || !pendingStatus) return
     setStatusError(null)
-    setUpdatingStatus(true)
     try {
-      const updated = await apiClient.put<CaseEscalationDetail>(`/official/escalations/${escalationId}/status`, {
+      await updateStatus.mutateAsync({
+        escalationId,
         status: pendingStatus,
-        resolution_notes: resolutionNotes.trim() || null,
+        resolutionNotes: resolutionNotes.trim() || null,
       })
-      setDetail(updated)
       setPendingStatus(null)
       setResolutionNotes('')
     } catch (err) {
       setStatusError(
-        err instanceof ApiError ? String(err.detail ?? err.message) : t('officialEscalationDetail.updateFailed'),
+        err instanceof ApiError
+          ? String(err.detail ?? err.message)
+          : t('officialEscalationDetail.updateFailed'),
       )
-    } finally {
-      setUpdatingStatus(false)
     }
   }
 
@@ -93,7 +77,7 @@ export default function OfficialEscalationDetailPage() {
   const { escalation, report, location } = detail
 
   return (
-    <div className="page page-narrow">
+    <div className="page page-detail">
       <div>
         <Link to="/official/escalations" className="icon-link">
           <Icon name="arrowLeft" size={14} />

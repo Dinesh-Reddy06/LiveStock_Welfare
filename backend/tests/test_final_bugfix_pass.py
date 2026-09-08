@@ -23,6 +23,12 @@ test_para_vet_and_care_records.py:
 Exercised against the in-memory FakeSupabase client, same as every other
 service-layer test in this directory (see fake_supabase.py's docstring).
 """
+
+# NOTE on district names: addresses are canonicalized on write (see
+# app/services/location_reference.py), so an input of "Nellore" is STORED and
+# returned as its official LGD name, "Sri Potti Sriramulu Nellore". Inputs
+# below deliberately keep using the everyday name — that mapping is part of
+# what these tests cover.
 import sys
 import unittest
 import unittest.mock
@@ -112,7 +118,7 @@ class RegisteredCoverageIsSetOnceTestCase(_BaseTestCase):
                 professional_id_number="VCI-12345",
             ),
         )
-        self.assertEqual(geo_service.get_vet_districts("vet-1"), ["Nellore"])
+        self.assertEqual(geo_service.get_vet_districts("vet-1"), ["Sri Potti Sriramulu Nellore"])
         self.assertEqual(geo_service.get_service_area_villages("vet-1"), ["Kandukur", "Ongole"])
 
     def test_official_signup_registers_their_declared_jurisdiction_district(self):
@@ -129,7 +135,7 @@ class RegisteredCoverageIsSetOnceTestCase(_BaseTestCase):
                 professional_id_number="GOVT-EMP-1",
             ),
         )
-        self.assertEqual(geo_service.get_official_districts("official-1"), ["Nellore"])
+        self.assertEqual(geo_service.get_official_districts("official-1"), ["Sri Potti Sriramulu Nellore"])
 
     def test_farmer_signup_never_touches_service_areas(self):
         profile_service.create_profile(
@@ -160,7 +166,7 @@ class RegisteredCoverageIsSetOnceTestCase(_BaseTestCase):
             "vet-1",
             ProfileUpdate(full_name="Dr. Vet M.D.", preferred_language="hi", phone_number="9876543210"),
         )
-        self.assertEqual(geo_service.get_vet_districts("vet-1"), ["Nellore"])
+        self.assertEqual(geo_service.get_vet_districts("vet-1"), ["Sri Potti Sriramulu Nellore"])
         self.assertEqual(geo_service.get_service_area_villages("vet-1"), ["Kandukur"])
 
 
@@ -173,7 +179,7 @@ class DiagnosticCenterRegistrationTestCase(_BaseTestCase):
         facility = facility_service.create_facility(
             FacilityCreate(name="Nellore Diagnostic Lab", facility_type="LABORATORY", address=_ADDRESS, phone_number="080-1234")
         )
-        self.assertEqual(facility.location.district, "Nellore")
+        self.assertEqual(facility.location.district, "Sri Potti Sriramulu Nellore")
         self.assertEqual(facility.name, "Nellore Diagnostic Lab")
 
     def test_listing_filtered_to_a_district_with_no_registered_centers_is_empty(self):

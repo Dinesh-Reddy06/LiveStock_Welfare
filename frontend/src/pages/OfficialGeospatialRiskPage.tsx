@@ -1,50 +1,38 @@
-import { useEffect, useState } from 'react'
+import { Suspense } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { apiClient } from '../api/apiClient'
+import { useGeospatialRisk } from '../api/hooks'
 import Alert from '../components/Alert'
 import Card from '../components/Card'
 import EmptyState from '../components/EmptyState'
 import Icon from '../components/Icon'
+// Code-split, and warmed in the background for officials specifically — see
+// IndiaRiskMapLazy. Farmers, vets and para-vets never download it at all.
+import { IndiaRiskMap } from '../components/IndiaRiskMapLazy'
 import PageHeader from '../components/PageHeader'
-import type { GeospatialRiskData } from '../types'
+import RouteFallback from '../components/RouteFallback'
 
 /**
- * req #17 (Geospatial Risk Mapping): geography used as health-risk
- * intelligence — a ranked village -> block -> district hierarchy built from
- * real report/alert activity (see official_service.get_geospatial_risk).
+ * Geospatial risk: an India-wide map with National -> State -> District ->
+ * Village drill-down, alongside the ranked district table.
  *
- * Deliberately NOT a map: this deployment's `locations` rows have no
- * reliably-populated latitude/longitude (confirmed empty on the live
- * database), and Requirements Lock V2 section 17 is explicit that a map or
- * coordinates must never be fabricated when real ones don't exist. A ranked
- * table/drill-down is the honest way to give the same decision support
- * (which areas need attention first) without pretending to have geodata
- * this deployment doesn't have.
+ * Both read the SAME payload from official_service.get_geospatial_risk, so
+ * the picture and the numbers can never disagree. Colour comes from the
+ * community surveillance engine's own alert classification — the map does
+ * not compute a severity of its own (see utils/riskScale.ts).
+ *
+ * On honesty about coordinates: an earlier version of this page had no map
+ * at all, because `locations` carried no latitude/longitude and inventing
+ * them was rightly ruled out. That constraint has been lifted properly
+ * rather than waived — states are drawn at published centroids, and villages
+ * are drawn only where a real geocoded coordinate exists (weather lookups
+ * persist them). Villages without one are listed, never placed.
  */
 export default function OfficialGeospatialRiskPage() {
   const { t } = useTranslation()
-  const [data, setData] = useState<GeospatialRiskData | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-
-  useEffect(() => {
-    let cancelled = false
-    apiClient
-      .get<GeospatialRiskData>('/official/geospatial-risk')
-      .then((result) => {
-        if (!cancelled) setData(result)
-      })
-      .catch(() => {
-        if (!cancelled) setError(t('officialGeospatialRisk.loadError'))
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [t])
+  const { data, isPending, isError } = useGeospatialRisk()
+  const loading = isPending
+  const error = isError ? t('officialGeospatialRisk.loadError') : null
 
   return (
     <div className="page">
@@ -58,7 +46,23 @@ export default function OfficialGeospatialRiskPage() {
 
       {data && (
         <>
-          <Alert variant="info">{t('officialGeospatialRisk.noMapExplanation')}</Alert>
+          {!data.has_coordinates && (
+            <Alert variant="info">{t('officialGeospatialRisk.coordinatesPending')}</Alert>
+          )}
+
+          <Card>
+            <h2 className="section-heading">
+              <Icon name="mapPin" size={17} />
+              {t('officialGeospatialRisk.mapHeading')}
+            </h2>
+            {/* A shaped placeholder rather than the word "Loading" — the card
+                around it keeps its height, so the page below does not jump
+                when the map arrives. Usually not seen at all: the official
+                route preloader warms this chunk during idle time. */}
+            <Suspense fallback={<RouteFallback />}>
+              <IndiaRiskMap data={data} />
+            </Suspense>
+          </Card>
 
           {data.districts.length === 0 ? (
             <EmptyState

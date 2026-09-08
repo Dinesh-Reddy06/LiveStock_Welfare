@@ -1,18 +1,18 @@
-import { type FormEvent, useCallback, useEffect, useState } from 'react'
+import { type FormEvent, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 
-import { apiClient, ApiError } from '../api/apiClient'
+import { ApiError } from '../api/apiClient'
+import { useAddFieldVisit, useReportDetail } from '../api/hooks'
 import Alert from '../components/Alert'
 import { AnimalTypeBadge, Badge } from '../components/Badge'
 import Card from '../components/Card'
 import CaseTimeline from '../components/CaseTimeline'
 import DiagnosticsEscalationCard from '../components/DiagnosticsEscalationCard'
-import EnvironmentalContextCard from '../components/EnvironmentalContextCard'
 import Icon from '../components/Icon'
 import MediaGallery from '../components/MediaGallery'
 import UrgencyBadge from '../components/UrgencyBadge'
-import type { FieldVisitNoteInput, HealthReportDetail } from '../types'
+import type { FieldVisitNoteInput } from '../types'
 import { STATUS_BADGE_TONE, statusLabel } from '../utils/caseStatus'
 import { symptomLabel } from '../utils/symptomLabels'
 
@@ -29,12 +29,15 @@ export default function ParaVetCaseDetailPage() {
   const { t } = useTranslation()
   const { reportId } = useParams<{ reportId: string }>()
 
-  const [detail, setDetail] = useState<HealthReportDetail | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
+  // Same cached report entry every role's view of this case reads.
+  const { data: detail, isPending, isError } = useReportDetail(reportId)
+  const addFieldVisit = useAddFieldVisit()
+
+  const loading = isPending
+  const error = isError ? t('paraVetCaseDetail.loadError') : null
+  const submittingNote = addFieldVisit.isPending
 
   const [note, setNote] = useState('')
-  const [submittingNote, setSubmittingNote] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
 
   // req #12: structured field-visit intervention fields — a real Yes/No
@@ -52,30 +55,6 @@ export default function ParaVetCaseDetailPage() {
   const [otherTreatmentDetails, setOtherTreatmentDetails] = useState('')
   const [otherTreatmentDate, setOtherTreatmentDate] = useState('')
 
-  const load = useCallback(async (cancelled?: () => boolean) => {
-    if (!reportId) return
-    try {
-      const loaded = await apiClient.get<HealthReportDetail>(`/health-reports/${reportId}`)
-      if (cancelled?.()) return
-      setDetail(loaded)
-      setError(null)
-    } catch {
-      if (cancelled?.()) return
-      setError(t('paraVetCaseDetail.loadError'))
-    } finally {
-      if (!cancelled?.()) setLoading(false)
-    }
-  }, [reportId, t])
-
-  useEffect(() => {
-    // PHASE 1 fix (item 2, "missing loading cleanup").
-    let cancelled = false
-    void load(() => cancelled)
-    return () => {
-      cancelled = true
-    }
-  }, [load])
-
   async function handleAddNote(e: FormEvent) {
     e.preventDefault()
     if (!reportId || !note.trim()) return
@@ -92,7 +71,6 @@ export default function ParaVetCaseDetailPage() {
       setActionError(t('paraVetCaseDetail.otherTreatmentDetailsRequired'))
       return
     }
-    setSubmittingNote(true)
     try {
       const payload: FieldVisitNoteInput = {
         notes: note.trim(),
@@ -107,8 +85,9 @@ export default function ParaVetCaseDetailPage() {
         other_treatment_details: otherTreatmentGiven ? otherTreatmentDetails.trim() : null,
         other_treatment_date: otherTreatmentGiven ? otherTreatmentDate || null : null,
       }
-      const updated = await apiClient.post<HealthReportDetail>(`/para-vet/cases/${reportId}/field-visit`, payload)
-      setDetail(updated)
+      // The mutation writes the refreshed case into the shared cache, so the
+      // timeline below updates without this page reloading itself.
+      await addFieldVisit.mutateAsync({ reportId, payload })
       setNote('')
       setVaccinationGiven(false)
       setVaccineName('')
@@ -121,9 +100,11 @@ export default function ParaVetCaseDetailPage() {
       setOtherTreatmentDetails('')
       setOtherTreatmentDate('')
     } catch (err) {
-      setActionError(err instanceof ApiError ? String(err.detail ?? err.message) : t('paraVetCaseDetail.saveNoteFailed'))
-    } finally {
-      setSubmittingNote(false)
+      setActionError(
+        err instanceof ApiError
+          ? String(err.detail ?? err.message)
+          : t('paraVetCaseDetail.saveNoteFailed'),
+      )
     }
   }
 
@@ -137,7 +118,7 @@ export default function ParaVetCaseDetailPage() {
       : null
 
   return (
-    <div className="page page-narrow">
+    <div className="page page-detail">
       <div>
         <Link to="/para-vet/cases" className="icon-link">
           <Icon name="arrowLeft" size={14} />
@@ -210,7 +191,6 @@ export default function ParaVetCaseDetailPage() {
         {detail.description && <p>{detail.description}</p>}
       </Card>
 
-      <EnvironmentalContextCard endpoint={`/health-reports/${detail.id}/weather`} />
 
       <Card>
         <h2 className="section-heading">
@@ -220,7 +200,7 @@ export default function ParaVetCaseDetailPage() {
         <MediaGallery media={detail.media} />
       </Card>
 
-      <DiagnosticsEscalationCard report={detail} canManage={false} onUpdate={setDetail} />
+      <DiagnosticsEscalationCard report={detail} canManage={false} />
 
       <Card>
         <h2 className="section-heading">

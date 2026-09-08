@@ -1,5 +1,7 @@
+import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { useAdminAreas } from '../api/hooks'
 import type { Role } from '../types'
 import Icon from './Icon'
 
@@ -59,10 +61,26 @@ interface RoleCoverageFieldsProps {
   role: Role
   value: RoleCoverageValue
   onChange: (value: RoleCoverageValue) => void
+  /** The state chosen in the address fields above. The district a
+   *  professional covers is picked from that state's districts — a
+   *  jurisdiction in one state and a home address in another is not a case
+   *  this prototype supports, and pairing them keeps the district text
+   *  identical to what reports are filed under. */
+  state?: string
 }
 
-export default function RoleCoverageFields({ role, value, onChange }: RoleCoverageFieldsProps) {
+export default function RoleCoverageFields({ role, value, onChange, state }: RoleCoverageFieldsProps) {
   const { t } = useTranslation()
+  const { data: areas, isPending, isError } = useAdminAreas()
+
+  const districts = useMemo(() => {
+    if (!areas || !state) return []
+    return areas.find((area) => area.name === state)?.districts ?? []
+  }, [areas, state])
+
+  // Same graceful fallback as AddressFields: if the reference list is
+  // unreachable, a text box is better than an empty dropdown.
+  const useFreeText = isError || (!isPending && !areas?.length)
 
   if (role !== 'VETERINARIAN' && role !== 'PARA_VET' && role !== 'OFFICIAL') return null
 
@@ -130,12 +148,30 @@ export default function RoleCoverageFields({ role, value, onChange }: RoleCovera
 
       <label>
         {role === 'OFFICIAL' ? t('auth.signup.jurisdictionDistrictLabel') : t('auth.signup.primaryDistrictLabel')}
-        <input
-          value={value.primaryDistrict}
-          onChange={(e) => onChange({ ...value, primaryDistrict: e.target.value })}
-          placeholder={t('address.districtPlaceholder')}
-          required
-        />
+        {useFreeText ? (
+          <input
+            value={value.primaryDistrict}
+            onChange={(e) => onChange({ ...value, primaryDistrict: e.target.value })}
+            placeholder={t('address.districtPlaceholder')}
+            required
+          />
+        ) : (
+          <select
+            value={value.primaryDistrict}
+            onChange={(e) => onChange({ ...value, primaryDistrict: e.target.value })}
+            disabled={!state || isPending}
+            required
+          >
+            <option value="">
+              {state ? t('address.selectDistrict') : t('address.selectStateFirst')}
+            </option>
+            {districts.map((district) => (
+              <option key={district} value={district}>
+                {district}
+              </option>
+            ))}
+          </select>
+        )}
       </label>
 
       {(role === 'VETERINARIAN' || role === 'PARA_VET') && (

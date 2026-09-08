@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import Alert from '../components/Alert'
 import Card from '../components/Card'
 import { apiClient, ApiError } from '../api/apiClient'
-import type { ApplicationSummary, VerificationStatus } from '../types'
+import { useAdminApplications, useReviewApplication } from '../api/hooks'
+import type { VerificationStatus } from '../types'
 
 const _STATUS_FILTERS: (VerificationStatus | 'ALL')[] = ['PENDING', 'APPROVED', 'REJECTED', 'ALL']
 
@@ -19,54 +20,40 @@ const _STATUS_FILTERS: (VerificationStatus | 'ALL')[] = ['PENDING', 'APPROVED', 
 export default function AdminApplicationsPage() {
   const { t } = useTranslation()
   const [statusFilter, setStatusFilter] = useState<VerificationStatus | 'ALL'>('PENDING')
-  const [applications, setApplications] = useState<ApplicationSummary[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-  const [busyId, setBusyId] = useState<string | null>(null)
+  // One cache entry per status filter — flipping between PENDING /
+  // APPROVED / REJECTED after the first visit costs no request.
+  const {
+    data: applications = [],
+    isPending,
+    error: loadError,
+  } = useAdminApplications(statusFilter === 'ALL' ? undefined : statusFilter)
+  const review = useReviewApplication()
+  const [actionError, setActionError] = useState<string | null>(null)
   const [rejectReasons, setRejectReasons] = useState<Record<string, string>>({})
 
-  async function load() {
-    setLoading(true)
-    setError(null)
+  const loading = isPending
+  const error =
+    actionError ??
+    (loadError ? (loadError instanceof ApiError ? String(loadError.detail) : t('admin.loadFailed')) : null)
+  const busyId = review.isPending ? review.variables.profileId : null
+
+  async function submitReview(profileId: string, decision: 'approve' | 'reject') {
+    setActionError(null)
     try {
-      const query = statusFilter === 'ALL' ? '' : `?status=${statusFilter}`
-      const result = await apiClient.get<ApplicationSummary[]>(`/admin/applications${query}`)
-      setApplications(result)
+      // The mutation invalidates every admin application list, so the
+      // reviewed row moves between filters on its own.
+      await review.mutateAsync({
+        profileId,
+        decision,
+        reason: decision === 'reject' ? rejectReasons[profileId] || null : null,
+      })
     } catch (err) {
-      setError(err instanceof ApiError ? String(err.detail) : t('admin.loadFailed'))
-    } finally {
-      setLoading(false)
+      setActionError(err instanceof ApiError ? String(err.detail) : t('admin.actionFailed'))
     }
   }
 
-  useEffect(() => {
-    void load()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [statusFilter])
-
-  async function handleApprove(profileId: string) {
-    setBusyId(profileId)
-    try {
-      await apiClient.post(`/admin/applications/${profileId}/approve`, {})
-      await load()
-    } catch (err) {
-      setError(err instanceof ApiError ? String(err.detail) : t('admin.actionFailed'))
-    } finally {
-      setBusyId(null)
-    }
-  }
-
-  async function handleReject(profileId: string) {
-    setBusyId(profileId)
-    try {
-      await apiClient.post(`/admin/applications/${profileId}/reject`, { reason: rejectReasons[profileId] || null })
-      await load()
-    } catch (err) {
-      setError(err instanceof ApiError ? String(err.detail) : t('admin.actionFailed'))
-    } finally {
-      setBusyId(null)
-    }
-  }
+  const handleApprove = (profileId: string) => submitReview(profileId, 'approve')
+  const handleReject = (profileId: string) => submitReview(profileId, 'reject')
 
   async function handleViewDocument(profileId: string, documentId: string) {
     try {
@@ -74,7 +61,7 @@ export default function AdminApplicationsPage() {
       const url = URL.createObjectURL(blob)
       window.open(url, '_blank', 'noopener,noreferrer')
     } catch {
-      setError(t('admin.documentLoadFailed'))
+      setActionError(t('admin.documentLoadFailed'))
     }
   }
 

@@ -1,7 +1,11 @@
-import { type FormEvent, useEffect, useState } from 'react'
+import { type FormEvent, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { useQueryClient } from '@tanstack/react-query'
+
 import { apiClient, ApiError } from '../api/apiClient'
+import { useFacilities } from '../api/hooks'
+import { qk } from '../api/queryKeys'
 import type {
   Address,
   DiagnosticReferral,
@@ -34,7 +38,6 @@ interface DiagnosticsEscalationCardProps {
   // else (the reporting farmer, an authorized para-vet) sees this section
   // read-only, which is also all the backend would accept from them.
   canManage: boolean
-  onUpdate: (updated: HealthReportDetail) => void
 }
 
 function formatWhen(iso: string): string {
@@ -46,12 +49,19 @@ function formatWhen(iso: string): string {
  * the vet's case review, and a para-vet's case view. Never claims real
  * laboratory integration exists — this is a coordination/record-keeping
  * view over `diagnostic_referrals` / `case_escalations`. */
-export default function DiagnosticsEscalationCard({ report, canManage, onUpdate }: DiagnosticsEscalationCardProps) {
-  const { t } = useTranslation()
-  const [facilities, setFacilities] = useState<Facility[]>([])
-  const [facilitiesError, setFacilitiesError] = useState<string | null>(null)
+export default function DiagnosticsEscalationCard({ report, canManage }: DiagnosticsEscalationCardProps) {
+  // This card used to push its updated report back to the parent page via an
+  // `onUpdate` prop. Now that every view of a report reads one shared cache
+  // entry, writing straight to that entry updates the parent page, the case
+  // list and any other view of the same report at once — and removes the
+  // prop-drilling.
+  const queryClient = useQueryClient()
 
-  const [facilitiesLoading, setFacilitiesLoading] = useState(false)
+  function applyUpdatedReport(updated: HealthReportDetail) {
+    queryClient.setQueryData(qk.reports.detail(report.id), updated)
+  }
+
+  const { t } = useTranslation()
   const [facilityId, setFacilityId] = useState('')
   const [sampleType, setSampleType] = useState('')
   const [referralNotes, setReferralNotes] = useState('')
@@ -77,30 +87,18 @@ export default function DiagnosticsEscalationCard({ report, canManage, onUpdate 
   const [registering, setRegistering] = useState(false)
   const [registerError, setRegisterError] = useState<string | null>(null)
 
-  async function loadFacilities() {
-    setFacilitiesError(null)
-    setFacilitiesLoading(true)
-    try {
-      // req #10: STRICTLY scoped to the case's own district — a diagnostic
-      // center in a different district is never shown here, and an empty
-      // result is shown as exactly that (never widened to "every facility
-      // in the system", which would misrepresent coverage that doesn't
-      // exist and could route a sample somewhere impractically far away).
-      const district = report.location.district
-      const scoped = await apiClient.get<Facility[]>(`/facilities?district=${encodeURIComponent(district)}`)
-      setFacilities(scoped)
-    } catch {
-      setFacilitiesError(t('diagnostics.facilitiesLoadError'))
-    } finally {
-      setFacilitiesLoading(false)
-    }
-  }
-
-  useEffect(() => {
-    if (!canManage) return
-    void loadFacilities()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canManage, report.location.district])
+  // req #10: STRICTLY scoped to the case's own district — a diagnostic
+  // center in a different district is never shown here, and an empty result
+  // is shown as exactly that (never widened to "every facility in the
+  // system", which would misrepresent coverage that doesn't exist and could
+  // route a sample somewhere impractically far away).
+  //
+  // Cached per district and only enabled for a vet who can actually manage
+  // this case, so a read-only viewer never requests it at all.
+  const facilitiesQuery = useFacilities(canManage ? report.location.district : undefined)
+  const facilities = facilitiesQuery.data ?? []
+  const facilitiesLoading = canManage && facilitiesQuery.isPending
+  const facilitiesError = facilitiesQuery.isError ? t('diagnostics.facilitiesLoadError') : null
 
   async function handleRegisterFacility(e: FormEvent) {
     e.preventDefault()
@@ -115,7 +113,9 @@ export default function DiagnosticsEscalationCard({ report, canManage, onUpdate 
         phone_number: regPhone.trim() || null,
       }
       const created = await apiClient.post<Facility>('/facilities', payload)
-      await loadFacilities()
+      // Pull the new facility into the cached district list so it appears in
+      // the picker immediately.
+      await facilitiesQuery.refetch()
       setFacilityId(created.id)
       setRegName('')
       setRegAddress(emptyAddress())
@@ -143,7 +143,7 @@ export default function DiagnosticsEscalationCard({ report, canManage, onUpdate 
         sample_type: sampleType.trim() || null,
         notes: referralNotes.trim() || null,
       })
-      onUpdate(updated)
+      applyUpdatedReport(updated)
       setFacilityId('')
       setSampleType('')
       setReferralNotes('')
@@ -166,7 +166,7 @@ export default function DiagnosticsEscalationCard({ report, canManage, onUpdate 
         `/vet/cases/${report.id}/diagnostic-referrals/${referral.id}/status`,
         { status: nextStatus, result_notes: resultNotesById[referral.id]?.trim() || null },
       )
-      onUpdate(updated)
+      applyUpdatedReport(updated)
     } catch (err) {
       setActionError(err instanceof ApiError ? String(err.detail ?? err.message) : t('diagnostics.referralUpdateFailed'))
     } finally {
@@ -182,7 +182,7 @@ export default function DiagnosticsEscalationCard({ report, canManage, onUpdate 
     try {
       await apiClient.post(`/vet/cases/${report.id}/escalate`, { reason: escalationReason.trim() })
       const refreshed = await apiClient.get<HealthReportDetail>(`/health-reports/${report.id}`)
-      onUpdate(refreshed)
+      applyUpdatedReport(refreshed)
       setEscalationReason('')
       setShowEscalateForm(false)
     } catch (err) {

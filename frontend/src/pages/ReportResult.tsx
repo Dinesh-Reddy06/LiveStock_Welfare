@@ -2,13 +2,13 @@ import { useState } from 'react'
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 
-import { apiClient, ApiError } from '../api/apiClient'
+import { ApiError } from '../api/apiClient'
+import { useRequestAssistance } from '../api/hooks'
 import Alert from '../components/Alert'
 import Card from '../components/Card'
-import EnvironmentalContextCard from '../components/EnvironmentalContextCard'
 import Icon from '../components/Icon'
 import UrgencyBadge from '../components/UrgencyBadge'
-import type { HealthReportDetail, HealthReportResponse } from '../types'
+import type { HealthReportResponse } from '../types'
 
 const PROMINENT_LEVELS = new Set(['HIGH', 'URGENT'])
 
@@ -38,7 +38,8 @@ export default function ReportResult() {
   const mediaUploadErrors = state && 'mediaUploadErrors' in state ? state.mediaUploadErrors : undefined
   const queued = state && 'queued' in state ? state.queued : false
 
-  const [requesting, setRequesting] = useState(false)
+  const requestAssistance = useRequestAssistance()
+  const requesting = requestAssistance.isPending
   const [requestError, setRequestError] = useState<string | null>(null)
 
   // Offline submission (see ReportHealthIssue.tsx's offline queue): there is
@@ -101,16 +102,17 @@ export default function ReportResult() {
 
   async function handleRequestAssistance() {
     setRequestError(null)
-    setRequesting(true)
     try {
-      await apiClient.post<HealthReportDetail>(`/health-reports/${result!.id}/request-assistance`, {})
+      // Populates the report's cache entry, so the detail page we navigate
+      // to below renders immediately with the new status.
+      await requestAssistance.mutateAsync(result!.id)
       navigate(`/reports/${result!.id}`)
     } catch (err) {
-      const message =
-        err instanceof ApiError ? String(err.detail ?? err.message) : t('reportResult.requestAssistanceFailed')
-      setRequestError(message)
-    } finally {
-      setRequesting(false)
+      setRequestError(
+        err instanceof ApiError
+          ? String(err.detail ?? err.message)
+          : t('reportResult.requestAssistanceFailed'),
+      )
     }
   }
 
@@ -181,7 +183,6 @@ export default function ReportResult() {
         </ul>
       </Card>
 
-      <EnvironmentalContextCard endpoint={`/health-reports/${result.id}/weather`} />
 
       {/* Veterinary assistance is available regardless of triage level — it
           is only made visually more prominent for HIGH/URGENT results, per

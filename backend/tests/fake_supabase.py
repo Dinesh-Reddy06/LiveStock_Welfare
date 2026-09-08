@@ -16,8 +16,14 @@ from __future__ import annotations
 
 import re
 import uuid
+import os
+import sys
 from copy import deepcopy
 from datetime import datetime, timezone
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+
+from app.core import cache  # noqa: E402
 
 
 def _now() -> str:
@@ -134,6 +140,10 @@ class _Query:
         return True
 
     def execute(self):
+        # Record every query so tests can assert on round-trip COUNT, not
+        # just on results -- that is how the "no N+1" and "served from
+        # cache" guarantees in app/core/cache.py are actually verified.
+        self._store.query_log.append((self._table, self._op or "select"))
         table_rows = self._store.tables.setdefault(self._table, [])
 
         if self._op == "insert":
@@ -299,12 +309,32 @@ class FakeSupabase:
 
     def __init__(self):
         self.tables: dict[str, list[dict]] = {}
+        # (table, op) for every query issued against this store — see
+        # _Query.execute.
+        self.query_log: list[tuple] = []
         self.storage_objects: dict[tuple, bytes] = {}
         self.storage = _Storage(self)
         self.auth = _FakeAuth()
+        # The backend keeps small in-process caches (auth identities,
+        # profiles, `locations` rows, official jurisdictions -- see
+        # app/core/cache.py). They are keyed by id, and every test builds a
+        # fresh store with freshly generated ids, so a row cached during an
+        # earlier test could otherwise be served to a later one that never
+        # seeded it. Constructing a new fake IS the start of a new test, so
+        # this is the natural place to reset them -- no per-test-file setUp
+        # change needed, and it works under both pytest and
+        # `python -m unittest`.
+        cache.clear_all()
 
     def table(self, name):
         return _Query(self, name)
 
     def seed(self, table: str, rows: list[dict]):
         self.tables.setdefault(table, []).extend(deepcopy(rows))
+
+    def queries_against(self, table: str) -> int:
+        """How many queries have been issued against `table` so far."""
+        return sum(1 for logged_table, _ in self.query_log if logged_table == table)
+
+    def reset_query_log(self) -> None:
+        self.query_log.clear()

@@ -1,11 +1,16 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 
-import { apiClient } from '../api/apiClient'
+import {
+  useMarkAllNotificationsRead,
+  useMarkNotificationRead,
+  useNotifications,
+  useUnreadCount,
+} from '../api/hooks'
 import { useAuth } from '../context/AuthContext'
-import type { NotificationItem, UnreadCount } from '../types'
+import type { NotificationItem } from '../types'
 import { alertLinkForRole, formatRelativeTime, NOTIFICATION_TYPE_ICON, reportLinkForRole } from '../utils/notificationMeta'
 import Icon from './Icon'
 
@@ -15,6 +20,13 @@ import Icon from './Icon'
 // than opening a websocket/SSE connection — this backend has no push
 // transport, and a hackathon-scale poll is a reasonable, honest substitute
 // for real-time (never presented as "live").
+//
+// PERFORMANCE: the poll used to be a hand-rolled setInterval in an effect
+// keyed on the `profile` OBJECT. Because the profile was re-fetched (and so
+// re-created) on every auth event — including every tab focus — that effect
+// tore itself down and fired an extra request each time. It is now a React
+// Query `refetchInterval`, which additionally pauses entirely while the tab
+// is hidden, so a backgrounded tab stops spending the user's data.
 //
 // FINAL REMAINING FIXES pass (issue #3): notification `title`/`message`
 // used to be generated and stored as plain English text server-side at
@@ -29,7 +41,7 @@ import Icon from './Icon'
 // otherwise — so older notifications, and the few types that deliberately
 // keep plain text (a person's own free-typed reason/notes can't be
 // machine-translated), keep rendering exactly as before.
-const POLL_INTERVAL_MS = 30_000
+const POLL_INTERVAL_MS = 60_000
 
 function renderTitle(t: TFunction, notification: NotificationItem): string {
   if (notification.title_key) {
@@ -50,28 +62,19 @@ export default function NotificationBell() {
   const { profile } = useAuth()
   const navigate = useNavigate()
   const [open, setOpen] = useState(false)
-  const [items, setItems] = useState<NotificationItem[]>([])
-  const [unreadCount, setUnreadCount] = useState(0)
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
   const containerRef = useRef<HTMLDivElement>(null)
 
-  const refreshUnreadCount = useCallback(async () => {
-    try {
-      const { unread_count } = await apiClient.get<UnreadCount>('/notifications/me/unread-count')
-      setUnreadCount(unread_count)
-    } catch {
-      // Best-effort — a failed poll shouldn't surface an error banner for
-      // something this peripheral; it just tries again next interval.
-    }
-  }, [])
+  // The badge polls; the list is only fetched once the panel is actually
+  // opened, and is then cached — reopening the panel is instant.
+  const { data: unread } = useUnreadCount(Boolean(profile), POLL_INTERVAL_MS)
+  const { data: items = [], isFetching, isError } = useNotifications(open)
+  const markRead = useMarkNotificationRead()
+  const markAllRead = useMarkAllNotificationsRead()
 
-  useEffect(() => {
-    if (!profile) return
-    void refreshUnreadCount()
-    const interval = setInterval(() => void refreshUnreadCount(), POLL_INTERVAL_MS)
-    return () => clearInterval(interval)
-  }, [profile, refreshUnreadCount])
+  const unreadCount = unread?.unread_count ?? 0
+  const loading = open && isFetching && items.length === 0
+  const [actionError, setActionError] = useState<string | null>(null)
+  const error = actionError ?? (open && isError ? t('notifications.loadError') : null)
 
   // Close on outside click / Escape, same pattern as any lightweight popover.
   useEffect(() => {
@@ -92,42 +95,28 @@ export default function NotificationBell() {
     }
   }, [open])
 
-  async function handleToggle() {
-    const next = !open
-    setOpen(next)
-    if (next) {
-      setLoading(true)
-      setError(null)
-      try {
-        const list = await apiClient.get<NotificationItem[]>('/notifications/me')
-        setItems(list)
-      } catch {
-        setError(t('notifications.loadError'))
-      } finally {
-        setLoading(false)
-      }
-    }
+  // Opening the panel is what enables the list query — the list is never
+  // fetched for a user who never opens the bell.
+  function handleToggle() {
+    setActionError(null)
+    setOpen((prev) => !prev)
   }
 
   async function handleMarkAllRead() {
+    setActionError(null)
     try {
-      await apiClient.put<UnreadCount>('/notifications/read-all', {})
-      setItems((prev) => prev.map((n) => ({ ...n, is_read: true })))
-      setUnreadCount(0)
+      await markAllRead.mutateAsync()
     } catch {
-      setError(t('notifications.markAllError'))
+      setActionError(t('notifications.markAllError'))
     }
   }
 
-  async function handleSelect(notification: NotificationItem) {
+  function handleSelect(notification: NotificationItem) {
     if (!notification.is_read) {
-      // Optimistic — the inbox itself is low-stakes, and a failed
-      // mark-read shouldn't block navigating to the linked case/alert.
-      setItems((prev) => prev.map((n) => (n.id === notification.id ? { ...n, is_read: true } : n)))
-      setUnreadCount((prev) => Math.max(0, prev - 1))
-      apiClient.put(`/notifications/${notification.id}/read`, {}).catch(() => {
-        /* best-effort, see above */
-      })
+      // Optimistic (see useMarkNotificationRead): the row and the badge
+      // update instantly and roll back on failure, so a slow link never
+      // blocks navigating to the linked case/alert.
+      markRead.mutate(notification.id)
     }
 
     const link =
@@ -146,7 +135,7 @@ export default function NotificationBell() {
         className="notification-bell-trigger"
         aria-label={unreadCount > 0 ? t('notifications.bellAriaUnread', { count: unreadCount }) : t('notifications.bellAria')}
         aria-expanded={open}
-        onClick={() => void handleToggle()}
+        onClick={handleToggle}
       >
         <Icon name="bell" size={19} />
         {unreadCount > 0 && (
@@ -183,7 +172,7 @@ export default function NotificationBell() {
                     <button
                       type="button"
                       className={`notification-item${notification.is_read ? '' : ' notification-item-unread'}`}
-                      onClick={() => void handleSelect(notification)}
+                      onClick={() => handleSelect(notification)}
                     >
                       <span className="notification-item-icon">
                         <Icon name={NOTIFICATION_TYPE_ICON[notification.type]} size={16} />

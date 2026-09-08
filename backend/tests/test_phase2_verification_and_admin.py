@@ -231,9 +231,9 @@ class AdminWorkflowTestCase(_BaseTestCase):
         _create_vet()
         verification_service.upload_document("vet-1", "GOVERNMENT_ID", "id.pdf", "application/pdf", b"bytes")
         app = verification_service.get_application("vet-1")
-        self.assertEqual(app.primary_district, "Nellore")
+        self.assertEqual(app.primary_district, "Sri Potti Sriramulu Nellore")
         self.assertEqual(app.service_areas, ["Kandukur"])
-        self.assertEqual(app.address_district, "Nellore")
+        self.assertEqual(app.address_district, "Sri Potti Sriramulu Nellore")
         self.assertEqual(len(app.documents), 1)
         self.assertEqual(app.professional_id_number, "VCI-12345")
 

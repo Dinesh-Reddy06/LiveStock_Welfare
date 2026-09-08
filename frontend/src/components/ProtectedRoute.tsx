@@ -1,13 +1,18 @@
 import { Navigate, Outlet } from 'react-router-dom'
-import { useTranslation } from 'react-i18next'
 
 import { useAuth } from '../context/AuthContext'
+import AppBootSplash from './AppBootSplash'
 
 export default function ProtectedRoute() {
-  const { t } = useTranslation()
   const { session, loading, profile, profileLoading } = useAuth()
 
-  if (loading) return <p>{t('common.loading')}</p>
+  // PERFORMANCE: this gate is why the tab-switch reload was so visible —
+  // returning `<AppBootSplash/>` unmounts the entire application, and
+  // `profileLoading` used to flip back to true on every auth event,
+  // including a tab refocus. AuthContext now only sets it while we
+  // genuinely do not yet know whether a profile exists, so in practice
+  // this branch is reached once per cold start and never again.
+  if (loading) return <AppBootSplash />
   if (!session) return <Navigate to="/login" replace />
   // PHASE 1 BUG FIX (item 2, "auth/profile races"): `profile` is fetched
   // asynchronously after `session` resolves (see AuthContext.loadProfile).
@@ -15,7 +20,7 @@ export default function ProtectedRoute() {
   // hasn't loaded yet" the same as "confirmed no profile exists" and bounce
   // a perfectly normal login/refresh over to /finish-setup before the fetch
   // even completed. Wait for the fetch to actually finish before deciding.
-  if (profileLoading) return <p>{t('common.loading')}</p>
+  if (profileLoading) return <AppBootSplash />
   // Authenticated but no profile row yet (e.g. signup was interrupted) —
   // send to the retry screen instead of a broken/half-empty dashboard.
   if (!profile) return <Navigate to="/finish-setup" replace />

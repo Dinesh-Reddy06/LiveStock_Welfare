@@ -20,9 +20,10 @@ RPC function) would be a good follow-up once DB changes are back on the
 table.
 """
 import logging
-from datetime import datetime
-from typing import List, Optional
+from datetime import datetime, timezone
+from typing import Callable, List, Optional
 
+from app.core.parallel import gather
 from app.core.supabase_client import get_supabase_admin
 from app.models.animal import AnimalOut
 from app.models.health_report import (
@@ -49,14 +50,94 @@ class HealthReportError(Exception):
         super().__init__(detail)
 
 
-def submit_health_report(reporter_id: str, payload: HealthReportCreate) -> HealthReportResponse:
+# Type of the optional scheduler a caller can pass to defer surveillance
+# detection: anything with FastAPI BackgroundTasks' `add_task(fn, *args)`
+# shape. Kept structural (a plain callable) so the service layer never has to
+# import FastAPI.
+Scheduler = Callable[..., None]
+
+
+def _run_surveillance(location_id: str, schedule: Optional[Scheduler]) -> None:
+    """Refresh community alerts for `location_id`, deferred when possible.
+
+    Always swallows its own failures: surveillance is best-effort and must
+    never surface as an error on the farmer's submit request.
+    """
+
+    def _detect() -> None:
+        try:
+            surveillance_engine.run_detection(location_id=location_id)
+        except Exception:  # noqa: BLE001 - best-effort, see submit_health_report
+            logger.warning("Surveillance detection failed for location %s", location_id, exc_info=True)
+
+    if schedule is not None:
+        schedule(_detect)
+    else:
+        _detect()
+
+
+def _group_size_for(supabase, payload: HealthReportCreate) -> Optional[int]:
+    """How many animals the reported group contains, for the individual
+    triage engine's proportion rules.
+
+    A herd report uses the herd's own `total_count`; a single-animal report
+    has a group of exactly one. A report linked to neither (which the schema
+    allows) returns None, and the proportion rules are simply skipped rather
+    than assuming a denominator.
+
+    Best-effort: if the herd row cannot be read, triage still runs on the
+    absolute counts exactly as it did before this input existed.
+    """
+    if payload.herd_id:
+        try:
+            row = (
+                supabase.table("herds")
+                .select("total_count")
+                .eq("id", payload.herd_id)
+                .maybe_single()
+                .execute()
+            )
+            if row and row.data:
+                return row.data.get("total_count")
+        except Exception:  # noqa: BLE001 - a missing denominator must never fail a report
+            logger.info("Could not read herd size for herd %s", payload.herd_id, exc_info=True)
+        return None
+    if payload.animal_id:
+        return 1
+    return None
+
+
+def _symptom_duration_days(symptoms_started_at) -> Optional[int]:
+    """Whole days between the reported symptom onset and now.
+
+    None when the farmer did not give a start date, or gave one in the
+    future (a typo) — in both cases the duration rule is skipped rather than
+    acting on a value we do not trust.
+    """
+    if not symptoms_started_at:
+        return None
+    started = symptoms_started_at
+    if started.tzinfo is None:
+        started = started.replace(tzinfo=timezone.utc)
+    delta_days = (datetime.now(timezone.utc) - started).days
+    return delta_days if delta_days >= 0 else None
+
+
+def submit_health_report(
+    reporter_id: str,
+    payload: HealthReportCreate,
+    schedule: Optional[Scheduler] = None,
+) -> HealthReportResponse:
     supabase = get_supabase_admin()
 
-    symptoms_result = (
-        supabase.table("symptoms")
+    # Two independent reads, issued together: the symptom severities this
+    # report cites, and the size of the group the animals came from.
+    symptoms_result, group_size = gather(
+        lambda: supabase.table("symptoms")
         .select("id,code,severity_weight")
         .in_("id", payload.symptom_ids)
-        .execute()
+        .execute(),
+        lambda: _group_size_for(supabase, payload),
     )
     found = {row["id"]: row for row in (symptoms_result.data or [])}
     missing = [sid for sid in payload.symptom_ids if sid not in found]
@@ -71,6 +152,10 @@ def submit_health_report(reporter_id: str, payload: HealthReportCreate) -> Healt
             for sid in payload.symptom_ids
         ],
         condition_trend=payload.condition_trend,
+        # Individual triage only: the denominator is this farmer's OWN group,
+        # never anything community-level.
+        herd_size=group_size,
+        symptom_duration_days=_symptom_duration_days(payload.symptoms_started_at),
     )
     outcome = evaluate_triage(triage_input)
 
@@ -119,14 +204,19 @@ def submit_health_report(reporter_id: str, payload: HealthReportCreate) -> Healt
 
     # Community Disease Surveillance & Early Warning: re-scan this report's
     # location for cluster/mortality/spike patterns now that a new real
-    # report has landed there. Best-effort and non-blocking by design — a
-    # detection-engine failure (or slowness) must never prevent a farmer's
-    # report from being saved; it just means that alert refresh waits for
-    # the next report at this location, or a manual official recompute.
-    try:
-        surveillance_engine.run_detection(location_id=report["location_id"])
-    except Exception:  # noqa: BLE001 - surveillance is best-effort, see comment above
-        logger.warning("Surveillance detection failed for location %s", report["location_id"], exc_info=True)
+    # report has landed there.
+    #
+    # PERFORMANCE: a detection pass costs roughly 8-15 Supabase round trips
+    # (reports, symptoms, an alerts lookup and a location label per detector,
+    # plus link/notification writes). Running it inline used to make the
+    # farmer wait for all of it before "submit" returned, which is why
+    # reporting felt slow. `schedule` lets the caller hand it to FastAPI's
+    # BackgroundTasks so the response goes out first (see
+    # routers/health_reports.py). Kept inline when no scheduler is supplied,
+    # so direct service-level callers and the test suite behave as before.
+    # Best-effort either way: a detection failure must never prevent a
+    # farmer's report from being saved.
+    _run_surveillance(report["location_id"], schedule)
 
     triage = TriageResult(
         triage_level=outcome.triage_level,

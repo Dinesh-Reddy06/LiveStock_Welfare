@@ -25,6 +25,12 @@ for the same reason as every other service-layer test in this directory
 (the real `supabase`/`fastapi` packages cannot be installed in this
 sandbox -- no network egress).
 """
+
+# NOTE on district names: addresses are canonicalized on write (see
+# app/services/location_reference.py), so an input of "Nellore" is STORED and
+# returned as its official LGD name, "Sri Potti Sriramulu Nellore". Inputs
+# below deliberately keep using the everyday name — that mapping is part of
+# what these tests cover.
 import sys
 import unittest
 import unittest.mock
@@ -53,14 +59,14 @@ class _BaseTestCase(unittest.TestCase):
 class RegisterVetCoverageTestCase(_BaseTestCase):
     def test_valid_registration_persists_district_and_villages(self):
         geo_service.register_vet_coverage(VET_1, "Nellore", ["Kandukur", "Ongole"])
-        self.assertEqual(geo_service.get_vet_districts(VET_1), ["Nellore"])
+        self.assertEqual(geo_service.get_vet_districts(VET_1), ["Sri Potti Sriramulu Nellore"])
         self.assertEqual(geo_service.get_service_area_villages(VET_1), ["Kandukur", "Ongole"])
 
     def test_every_row_shares_the_same_district(self):
         geo_service.register_vet_coverage(VET_1, "Nellore", ["Kandukur", "Ongole", "Atmakur"])
         rows = [r for r in self.fake.tables["vet_service_areas"] if r["vet_id"] == VET_1]
         self.assertEqual(len(rows), 3)
-        self.assertTrue(all(r["district"] == "Nellore" for r in rows))
+        self.assertTrue(all(r["district"] == "Sri Potti Sriramulu Nellore" for r in rows))
 
     def test_exactly_five_villages_accepted(self):
         villages = [f"Village {i}" for i in range(5)]
@@ -106,7 +112,7 @@ class RegisterVetCoverageTestCase(_BaseTestCase):
 class RegisterOfficialJurisdictionTestCase(_BaseTestCase):
     def test_valid_registration_persists_district(self):
         geo_service.register_official_jurisdiction(OFFICIAL_1, "Nellore")
-        self.assertEqual(geo_service.get_official_districts(OFFICIAL_1), ["Nellore"])
+        self.assertEqual(geo_service.get_official_districts(OFFICIAL_1), ["Sri Potti Sriramulu Nellore"])
 
     def test_empty_district_rejected(self):
         with self.assertRaises(ServiceAreaError):
@@ -135,7 +141,7 @@ class GetPrimaryDistrictTestCase(_BaseTestCase):
 
     def test_returns_the_registered_district_for_vet(self):
         geo_service.register_vet_coverage(VET_1, "Nellore", ["Kandukur"])
-        self.assertEqual(geo_service.get_primary_district("VETERINARIAN", VET_1), "Nellore")
+        self.assertEqual(geo_service.get_primary_district("VETERINARIAN", VET_1), "Sri Potti Sriramulu Nellore")
 
     def test_returns_the_registered_district_for_para_vet(self):
         # Para-Vet shares the exact same vet_service_areas table/model as
@@ -145,7 +151,7 @@ class GetPrimaryDistrictTestCase(_BaseTestCase):
 
     def test_returns_the_registered_district_for_official(self):
         geo_service.register_official_jurisdiction(OFFICIAL_1, "Nellore")
-        self.assertEqual(geo_service.get_primary_district("OFFICIAL", OFFICIAL_1), "Nellore")
+        self.assertEqual(geo_service.get_primary_district("OFFICIAL", OFFICIAL_1), "Sri Potti Sriramulu Nellore")
 
 
 class LocationPriorityTestCase(unittest.TestCase):

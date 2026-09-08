@@ -1,13 +1,13 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { apiClient } from '../api/apiClient'
+import { useOfficialAlerts, useRecomputeAlerts } from '../api/hooks'
 import AlertCard from '../components/AlertCard'
 import Alert from '../components/Alert'
 import EmptyState from '../components/EmptyState'
 import Icon from '../components/Icon'
 import PageHeader from '../components/PageHeader'
-import type { AlertListItem, AlertStatus } from '../types'
+import type { AlertStatus } from '../types'
 
 const STATUS_FILTERS: { value: AlertStatus | 'ALL'; labelKey: string }[] = [
   { value: 'ALL', labelKey: 'officialAlerts.filterAll' },
@@ -22,43 +22,26 @@ const STATUS_FILTERS: { value: AlertStatus | 'ALL'; labelKey: string }[] = [
 export default function OfficialAlertsPage() {
   const { t } = useTranslation()
   const [statusFilter, setStatusFilter] = useState<AlertStatus | 'ALL'>('ALL')
-  const [alerts, setAlerts] = useState<AlertListItem[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-  const [refreshing, setRefreshing] = useState(false)
+  // One cache entry per status filter, so flipping between ALL / ACTIVE /
+  // RESOLVED after the first visit is instant and issues no request.
+  const { data: alerts = [], isPending, isError } = useOfficialAlerts(
+    statusFilter === 'ALL' ? undefined : statusFilter,
+  )
+  const recompute = useRecomputeAlerts()
   const [refreshError, setRefreshError] = useState<string | null>(null)
 
-  const load = useCallback(
-    async (status: AlertStatus | 'ALL') => {
-      setLoading(true)
-      setError(null)
-      try {
-        const query = status === 'ALL' ? '' : `?status=${status}`
-        const list = await apiClient.get<AlertListItem[]>(`/official/alerts${query}`)
-        setAlerts(list)
-      } catch {
-        setError(t('officialAlerts.loadError'))
-      } finally {
-        setLoading(false)
-      }
-    },
-    [t],
-  )
-
-  useEffect(() => {
-    void load(statusFilter)
-  }, [load, statusFilter])
+  const loading = isPending
+  const error = isError ? t('officialAlerts.loadError') : null
+  const refreshing = recompute.isPending
 
   async function handleRefreshAlerts() {
     setRefreshError(null)
-    setRefreshing(true)
     try {
-      await apiClient.post<AlertListItem[]>('/official/alerts/recompute', {})
-      await load(statusFilter)
+      // Invalidates every official alert view, including whichever filter
+      // is currently selected here.
+      await recompute.mutateAsync()
     } catch {
       setRefreshError(t('officialAlerts.refreshFailed'))
-    } finally {
-      setRefreshing(false)
     }
   }
 

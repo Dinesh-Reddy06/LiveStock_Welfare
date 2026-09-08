@@ -1,18 +1,16 @@
-import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 
-import { apiClient } from '../api/apiClient'
+import { useOfficialTrends } from '../api/hooks'
 import AlertComponent from '../components/Alert'
 import BarList from '../components/BarList'
 import Card from '../components/Card'
 import EmptyState from '../components/EmptyState'
-import EnvironmentalContextCard from '../components/EnvironmentalContextCard'
+import EnvironmentalTrendsCard from '../components/EnvironmentalTrendsCard'
 import Icon from '../components/Icon'
 import PageHeader from '../components/PageHeader'
 import TimeSeriesChart from '../components/TimeSeriesChart'
 import { URGENCY_COLOR } from '../components/UrgencyBadge'
-import type { TrendsData } from '../types'
 import { symptomLabel } from '../utils/symptomLabels'
 
 const SEVERITY_COLOR: Record<string, string> = {
@@ -31,27 +29,9 @@ const SEVERITY_ORDER = ['URGENT', 'HIGH', 'MEDIUM', 'LOW', 'UNKNOWN']
  */
 export default function OfficialTrendsPage() {
   const { t } = useTranslation()
-  const [trends, setTrends] = useState<TrendsData | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-
-  useEffect(() => {
-    let cancelled = false
-    apiClient
-      .get<TrendsData>('/official/trends')
-      .then((data) => {
-        if (!cancelled) setTrends(data)
-      })
-      .catch(() => {
-        if (!cancelled) setError(t('officialTrends.loadError'))
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [t])
+  const { data: trends, isPending, isError } = useOfficialTrends()
+  const loading = isPending
+  const error = isError ? t('officialTrends.loadError') : null
 
   return (
     <div className="page">
@@ -130,21 +110,6 @@ export default function OfficialTrendsPage() {
             )}
           </Card>
 
-          {/* FINAL REMAINING FIXES pass, feature change: weather moved here
-              from a standalone Farmer-facing card (removed — see
-              FarmerDashboard.tsx) to where the problem statement actually
-              asks for it: as surveillance/decision-support context sitting
-              alongside disease/report trends, not a decorative widget. Its
-              own endpoint (/official/trends/weather) and this component's
-              existing independent fetch/loading/error handling mean a
-              slow or unreachable weather provider can only ever affect this
-              one card — every chart above and below it already rendered
-              from /official/trends by the time this resolves. */}
-          <EnvironmentalContextCard
-            endpoint="/official/trends/weather"
-            disclaimerKey="weather.surveillanceDisclaimer"
-          />
-
           <Card>
             <h2 className="section-heading">
               <Icon name="mapPin" size={17} />
@@ -182,6 +147,15 @@ export default function OfficialTrendsPage() {
               </div>
             )}
           </Card>
+
+          {/* Environmental context sits LAST, after the report, symptom and
+              geographic trends it is meant to be read against — and it is
+              the only place in the official experience that shows weather at
+              all. Its own endpoint and its own cached query, so a slow or
+              unreachable weather provider can only ever affect this one card;
+              every chart above it has already rendered from /official/trends
+              by the time this resolves. */}
+          <EnvironmentalTrendsCard />
 
           <p className="page-footnote">
             {t('officialTrends.footnotePrefix')} <Link to="/official/alerts">{t('officialTrends.reviewAlerts')}</Link>.

@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 
-import { apiClient } from '../api/apiClient'
+import { useDeleteHerd, useHerds } from '../api/hooks'
 import Alert from '../components/Alert'
 import { AnimalTypeBadge } from '../components/Badge'
 import EmptyState from '../components/EmptyState'
@@ -12,28 +12,14 @@ import type { Herd } from '../types'
 
 export default function HerdsListPage() {
   const { t } = useTranslation()
-  const [herds, setHerds] = useState<Herd[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-  const [deletingId, setDeletingId] = useState<string | null>(null)
+  // Cached — see AnimalsListPage for the same pattern.
+  const { data: herds = [], isPending, isError } = useHerds()
+  const deleteHerd = useDeleteHerd()
+  const [deleteError, setDeleteError] = useState<string | null>(null)
 
-  async function load() {
-    setLoading(true)
-    setError(null)
-    try {
-      const herdList = await apiClient.get<Herd[]>('/herds')
-      setHerds(herdList)
-    } catch {
-      setError(t('herds.loadError'))
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  useEffect(() => {
-    void load()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  const loading = isPending
+  const error = deleteError ?? (isError ? t('herds.loadError') : null)
+  const deletingId = deleteHerd.isPending ? (deleteHerd.variables as string) : null
 
   // req #5: a herd's own address is carried directly on its record (no
   // directory of every location is fetched to look this up).
@@ -43,14 +29,11 @@ export default function HerdsListPage() {
 
   async function handleDelete(herdId: string) {
     if (!window.confirm(t('herds.confirmDelete'))) return
-    setDeletingId(herdId)
+    setDeleteError(null)
     try {
-      await apiClient.delete(`/herds/${herdId}`)
-      setHerds((prev) => prev.filter((h) => h.id !== herdId))
+      await deleteHerd.mutateAsync(herdId)
     } catch {
-      setError(t('herds.deleteFailed'))
-    } finally {
-      setDeletingId(null)
+      setDeleteError(t('herds.deleteFailed'))
     }
   }
 

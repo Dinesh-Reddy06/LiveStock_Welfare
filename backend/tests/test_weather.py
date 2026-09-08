@@ -89,6 +89,14 @@ class _WeatherTestBase(unittest.TestCase):
             unittest.mock.patch.object(module, "get_supabase_admin", return_value=self.fake)
             for module in _MODULES_USING_SUPABASE_ADMIN
         ]
+        # Nominatim's usage policy asks for a second between calls, and the
+        # production code honours it by sleeping. That is correct against a
+        # real server and pure dead time against a stubbed one -- it turned
+        # this suite from half a second into nearly twenty. Zeroed here only;
+        # the real interval is exercised by nothing that talks to a network.
+        self._patches.append(
+            unittest.mock.patch.object(weather_service, "_NOMINATIM_MIN_INTERVAL_SECONDS", 0)
+        )
         for patch in self._patches:
             patch.start()
         self.addCleanup(lambda: [patch.stop() for patch in self._patches])
@@ -146,7 +154,7 @@ class WeatherCacheTestCase(_WeatherTestBase):
         self._seed_location(LOC_HOME, "Home District", with_coords=True)
         self._seed_observation(LOC_HOME, weather_service.now_utc() - timedelta(hours=3), temperature=20.0)
 
-        def fake_http_get_json(url, params):
+        def fake_http_get_json(url, params, **_kwargs):
             self.assertEqual(url, weather_service.FORECAST_URL)  # coords present -> no geocode call needed
             return {
                 "current": {
@@ -310,7 +318,9 @@ class WeatherCacheTestCase(_WeatherTestBase):
 
         calls = []
 
-        def fake_http_get_json(url, params):
+        def fake_http_get_json(url, params, **_kwargs):
+            # Nominatim (the structured tier) is not stubbed here, so it
+            # misses and the free-text ladder under test is reached.
             calls.append((url, params.get("name")))
             if url == weather_service.GEOCODING_URL:
                 # Tier 1 (bare village name) resolves immediately -- the
@@ -333,7 +343,17 @@ class WeatherCacheTestCase(_WeatherTestBase):
         with unittest.mock.patch.object(weather_service, "_http_get_json", side_effect=fake_http_get_json):
             ctx = weather_service.get_weather_context(LOC_FAR)
 
-        self.assertEqual([c[0] for c in calls], [weather_service.GEOCODING_URL, weather_service.FORECAST_URL])
+        # The structured geocoder is asked FIRST -- that is what makes an
+        # ambiguous village name resolve to the right place -- and only when
+        # it misses does the free-text provider get a turn.
+        self.assertEqual(
+            [c[0] for c in calls],
+            [
+                weather_service.NOMINATIM_URL,
+                weather_service.GEOCODING_URL,
+                weather_service.FORECAST_URL,
+            ],
+        )
         self.assertEqual(ctx.weather.temperature_c, 27.0)
         self.assertEqual(ctx.weather.weather_condition, "Light rain")
 
@@ -345,7 +365,7 @@ class WeatherCacheTestCase(_WeatherTestBase):
         self._seed_location(LOC_FAR, "Far District", with_coords=False)
         queries_tried: list[str] = []
 
-        def fake_http_get_json(url, params):
+        def fake_http_get_json(url, params, **_kwargs):
             if url == weather_service.GEOCODING_URL:
                 queries_tried.append(params["name"])
                 if params["name"] == "Far District, Test State, India":
@@ -365,14 +385,27 @@ class WeatherCacheTestCase(_WeatherTestBase):
         with unittest.mock.patch.object(weather_service, "_http_get_json", side_effect=fake_http_get_json):
             ctx = weather_service.get_weather_context(LOC_FAR)
 
-        # All three tiers were tried, in the documented progressive order,
-        # before the district-level query finally resolved.
+        # Every tier up to the one that resolved was tried, in the documented
+        # progressive order. The bare district name sits between the
+        # village-qualified query and the fully-qualified district one
+        # because many Indian districts are named after their headquarters
+        # town, which a place-name geocoder indexes even when the district
+        # itself is not.
         self.assertEqual(
             queries_tried,
-            ["Village-loc-far", "Village-loc-far, Far District, Test State, India", "Far District, Test State, India"],
+            [
+                "Village-loc-far",
+                "Village-loc-far, Far District, Test State, India",
+                "Far District",
+                "Far District, Test State, India",
+            ],
         )
         self.assertEqual(ctx.weather.temperature_c, 22.0)
         self.assertIsNone(ctx.unavailable_reason)
+        # The village itself never resolved, so this reading is the
+        # DISTRICT's -- and must say so rather than pose as this village's
+        # own weather.
+        self.assertEqual(ctx.weather.source, weather_service.PRECISION_DISTRICT)
 
     def test_geocoding_prefers_an_india_result_over_an_ambiguous_match(self):
         # A bare village/town name can collide with a same-named place in
@@ -380,7 +413,7 @@ class WeatherCacheTestCase(_WeatherTestBase):
         # just taking whichever result the provider lists first.
         self._seed_location(LOC_FAR, "Far District", with_coords=False)
 
-        def fake_http_get_json(url, params):
+        def fake_http_get_json(url, params, **_kwargs):
             if url == weather_service.GEOCODING_URL:
                 return {
                     "results": [
@@ -715,3 +748,87 @@ class IncidentLocationIndependenceTestCase(_WeatherTestBase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WeatherHealthRiskTests(unittest.TestCase):
+    """Weather-linked livestock health risks shown on the Farmer dashboard.
+
+    These are CONTEXTUAL notes, not diagnoses, and they are wholly separate
+    from the triage and surveillance engines — weather must never move an
+    animal's or a village's risk level. The tests below pin both the
+    thresholds and the hedged, non-diagnostic wording.
+    """
+
+    @staticmethod
+    def _snapshot(temperature=None, humidity=None, rainfall=None):
+        return WeatherSnapshot(
+            location_id="loc-1",
+            observed_at=datetime.now(timezone.utc),
+            temperature_c=temperature,
+            humidity_percent=humidity,
+            rainfall_mm=rainfall,
+            weather_condition=None,
+            source="EXACT",
+        )
+
+    def _codes(self, **kwargs):
+        return {risk.code for risk in weather_service._health_risks_for(self._snapshot(**kwargs))}
+
+    def test_unremarkable_weather_produces_no_risks(self):
+        # An ordinary day must say nothing rather than manufacture a warning:
+        # a farmer who sees an alert every day stops reading them.
+        self.assertEqual(self._codes(temperature=24, humidity=50, rainfall=0.0), set())
+
+    def test_missing_readings_produce_no_risks(self):
+        self.assertEqual(self._codes(), set())
+
+    def test_heat_triggers_only_the_heat_risk(self):
+        self.assertEqual(self._codes(temperature=38), {"HEAT_STRESS"})
+
+    def test_cold_triggers_the_respiratory_risk(self):
+        self.assertEqual(self._codes(temperature=6), {"COLD_STRESS_RESPIRATORY"})
+
+    def test_heavy_rain_triggers_foot_and_water_risks(self):
+        self.assertEqual(
+            self._codes(rainfall=9.0),
+            {"WET_GROUND_FOOT_HEALTH", "STANDING_WATER_CONTAMINATION"},
+        )
+
+    def test_vector_risk_needs_warmth_and_humidity_together(self):
+        # Either alone is unremarkable; the combination is what matters.
+        self.assertNotIn("VECTOR_ACTIVITY", self._codes(temperature=30, humidity=40))
+        self.assertNotIn("VECTOR_ACTIVITY", self._codes(temperature=20, humidity=85))
+        self.assertIn("VECTOR_ACTIVITY", self._codes(temperature=30, humidity=82))
+
+    def test_thresholds_are_boundaries_not_approximations(self):
+        self.assertIn("HEAT_STRESS", self._codes(temperature=weather_service.HEAT_STRESS_TEMP_C))
+        self.assertNotIn(
+            "HEAT_STRESS", self._codes(temperature=weather_service.HEAT_STRESS_TEMP_C - 0.1)
+        )
+        self.assertIn("COLD_STRESS_RESPIRATORY", self._codes(temperature=weather_service.COLD_STRESS_TEMP_C))
+
+    def test_every_risk_is_hedged_and_never_diagnostic(self):
+        risks = weather_service._health_risks_for(
+            self._snapshot(temperature=38, humidity=85, rainfall=9.0)
+        )
+        self.assertTrue(risks)
+        hedges = ("may increase", "may raise", "monitor", "may be useful", "typically increases")
+        forbidden = ("diagnos", "is infected", "has disease", "confirmed", "outbreak of")
+        for risk in risks:
+            lowered = risk.message.lower()
+            self.assertTrue(
+                any(hedge in lowered for hedge in hedges),
+                f"{risk.code} should be phrased as possibility: {risk.message}",
+            )
+            for word in forbidden:
+                self.assertNotIn(word, lowered, f"{risk.code} must not read as a diagnosis")
+            # Every risk states the reading that raised it.
+            self.assertTrue(risk.because.strip(), f"{risk.code} must explain why it fired")
+
+    def test_risks_are_attached_to_the_weather_context(self):
+        context = WeatherContext(
+            location_id="loc-1",
+            weather=self._snapshot(temperature=38),
+            health_risks=weather_service._health_risks_for(self._snapshot(temperature=38)),
+        )
+        self.assertEqual([r.code for r in context.health_risks], ["HEAT_STRESS"])

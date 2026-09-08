@@ -1,6 +1,6 @@
 from typing import List
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile
 
 from app.auth.dependencies import AuthenticatedUser, require_profile, require_role
 from app.models.health_report import HealthReportCreate, HealthReportDetail, HealthReportListItem, HealthReportResponse
@@ -22,10 +22,21 @@ _REPORTER_ROLES = ("FARMER",)
 @router.post("", response_model=HealthReportResponse, status_code=201)
 def create_health_report(
     payload: HealthReportCreate,
+    background_tasks: BackgroundTasks,
     current: AuthenticatedUser = Depends(require_role(*_REPORTER_ROLES)),
 ) -> HealthReportResponse:
+    """Save a farmer's report and return their triage result immediately.
+
+    The community surveillance re-scan for this location is handed to
+    `background_tasks` rather than run inline: it costs ~8-15 Supabase round
+    trips, and the farmer has no reason to wait for it. The report row, the
+    symptom links and the triage result are all already committed by the
+    time this returns — only the alert refresh is deferred.
+    """
     try:
-        return health_report_service.submit_health_report(current.user_id, payload)
+        return health_report_service.submit_health_report(
+            current.user_id, payload, schedule=background_tasks.add_task
+        )
     except HealthReportError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 

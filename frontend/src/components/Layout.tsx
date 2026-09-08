@@ -1,13 +1,16 @@
-import { useEffect, useState } from 'react'
+import { Suspense, useEffect, useState } from 'react'
 import { Link, Outlet, useLocation } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 
 import { useAuth } from '../context/AuthContext'
+import { ROLE_ROUTE_CHUNKS } from '../routes'
+import { preloadWhenIdle } from '../utils/lazyRoute'
 import { roleHomePath } from '../utils/roleHome'
 import Icon, { type IconName } from './Icon'
 import LanguageSwitcher from './LanguageSwitcher'
 import NotificationBell from './NotificationBell'
 import OfflineSyncStatus from './OfflineSyncStatus'
+import RouteFallback from './RouteFallback'
 
 interface NavItem {
   to: string
@@ -83,6 +86,26 @@ export default function Layout() {
   useEffect(() => {
     setDrawerOpen(false)
   }, [location.pathname])
+
+  // PERFORMANCE: warm this role's route chunks once the browser is idle.
+  //
+  // This is the other half of route-level code splitting (see routes.ts).
+  // Splitting on its own would put a network round trip in front of every
+  // navigation — precisely the stall this rebuild exists to remove. Warming
+  // the chunks in the background after first paint means the code is
+  // normally already in memory by the time a nav link is tapped, so the
+  // navigation is synchronous and the Suspense fallback below is never seen.
+  //
+  // Bounded and polite: this role's own pages only, never another role's;
+  // idle-time only, so it cannot compete with the data the visible page is
+  // waiting for; skipped entirely on Data Saver or a 2G connection; and each
+  // chunk is fetched at most once for the life of the tab. Keyed on the role
+  // rather than on `profile`, so a profile refresh does not re-run it.
+  const role = profile?.role
+  useEffect(() => {
+    if (!role) return
+    return preloadWhenIdle(ROLE_ROUTE_CHUNKS[role] ?? [])
+  }, [role])
 
   function isActive(to: string) {
     return location.pathname === to || location.pathname.startsWith(`${to}/`)
@@ -174,7 +197,17 @@ export default function Layout() {
 
         <main className="app-main" id="main-content">
           <div className="app-main-inner">
-            <Outlet />
+            {/* The Suspense boundary sits HERE, inside the shell, rather than
+                around the whole app. That placement is the difference between
+                code splitting being invisible and it looking like the
+                full-page reload this rebuild set out to eliminate: the
+                header, the nav and the page chrome all stay on screen, and
+                only the content area shows a placeholder. In practice it is
+                rarely reached at all, because the effect above has usually
+                already warmed the chunk. */}
+            <Suspense fallback={<RouteFallback />}>
+              <Outlet />
+            </Suspense>
           </div>
         </main>
       </div>

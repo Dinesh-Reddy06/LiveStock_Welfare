@@ -289,15 +289,17 @@ class WorkflowNotificationWiringTestCase(_NotificationTestCase):
             )
         self.fake.seed("health_reports", baseline_reports)
 
-        # Three reports sharing a symptom at the same location -> a fresh
-        # SYMPTOM_CLUSTER alert (see surveillance_engine's own thresholds).
+        # Three reports sharing a symptom at the same location, each from a
+        # DIFFERENT household -> a fresh SYMPTOM_CLUSTER alert. The community
+        # engine counts independent reporters, not reports, so three reports
+        # from one farmer would (correctly) produce no alert at all here.
         self.fake.seed("symptoms", [{"id": "sym-fever", "code": "FEVER", "category": "general", "severity_weight": 3}])
         reports = []
         for i in range(3):
             rid = f"cluster-report-{i}"
             reports.append(
                 {
-                    "id": rid, "reporter_id": FARMER, "animal_id": None, "herd_id": None,
+                    "id": rid, "reporter_id": f"{FARMER}-{i}", "animal_id": None, "herd_id": None,
                     "location_id": LOC_A, "animal_type": "CATTLE", "affected_count": 2, "death_count": 0,
                     "condition_trend": "STABLE", "description": None, "triage_level": "MEDIUM", "risk_score": 20.0,
                     "status": "NEW", "assigned_vet_id": None, "created_at": _iso(1),

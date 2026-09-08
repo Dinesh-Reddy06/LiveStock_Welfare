@@ -1,8 +1,7 @@
-import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 
-import { apiClient } from '../api/apiClient'
+import { useParaVetCases } from '../api/hooks'
 import Alert from '../components/Alert'
 import { Badge } from '../components/Badge'
 import Card from '../components/Card'
@@ -58,30 +57,10 @@ function CaseCard({ item }: { item: VetCaseListItem }) {
 export default function ParaVetDashboardPage() {
   const { t } = useTranslation()
   const { profile } = useAuth()
-  const [cases, setCases] = useState<VetCaseListItem[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-
-  useEffect(() => {
-    // PHASE 1 fix (item 2, "missing loading cleanup"): guard against a late
-    // response after unmount/navigation.
-    let cancelled = false
-    apiClient
-      .get<VetCaseListItem[]>('/para-vet/cases')
-      .then((list) => {
-        if (!cancelled) setCases(list)
-      })
-      .catch(() => {
-        if (!cancelled) setError(t('paraVetDashboard.loadError'))
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false)
-      })
-    return () => {
-      cancelled = true
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  // Cached case list — same policy as the vet queue.
+  const { data: cases = [], isPending, isError } = useParaVetCases()
+  const loading = isPending
+  const error = isError ? t('paraVetDashboard.loadError') : null
 
   const activeCases = cases.filter((c) => c.status !== 'RESOLVED')
   const resolvedCases = cases.filter((c) => c.status === 'RESOLVED')

@@ -29,6 +29,7 @@ here -- this module only ever sets the INITIAL status at signup.
 """
 from typing import Optional
 
+from app.core import cache
 from app.core.supabase_client import get_supabase_admin
 from app.models.profile import PROFESSIONAL_ROLES, Profile, ProfileCreate, ProfileUpdate
 from app.services import geo_service
@@ -141,6 +142,10 @@ def create_profile(user_id: str, payload: ProfileCreate, email: Optional[str] = 
     if not result.data:
         raise RuntimeError("Failed to create profile row")
 
+    # The auth dependency caches "this user has no profile yet"; drop that so
+    # the very next request sees the row we just created.
+    cache.invalidate_profile(user_id)
+
     # PHASE 1 (items 3/7/9/10): coverage is registered exactly ONCE, right
     # here, at profile creation -- ProfileCreate's own validator already
     # guaranteed the right fields are present for this role (see
@@ -182,5 +187,8 @@ def update_profile(user_id: str, payload: ProfileUpdate) -> Profile:
     result = supabase.table("profiles").update(row).eq("id", user_id).execute()
     if not result.data:
         raise RuntimeError("Failed to update profile row")
+
+    # Drop the cached profile so the edit is visible on the next request.
+    cache.invalidate_profile(user_id)
 
     return row_to_profile(result.data[0])

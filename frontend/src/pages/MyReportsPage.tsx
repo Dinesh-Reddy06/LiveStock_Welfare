@@ -1,15 +1,14 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 
-import { apiClient } from '../api/apiClient'
+import { useMyReports } from '../api/hooks'
 import Alert from '../components/Alert'
 import { Badge } from '../components/Badge'
 import EmptyState from '../components/EmptyState'
 import Icon from '../components/Icon'
 import PageHeader from '../components/PageHeader'
 import UrgencyBadge from '../components/UrgencyBadge'
-import type { HealthReportListItem } from '../types'
 import { STATUS_BADGE_TONE, statusLabel } from '../utils/caseStatus'
 import { listQueuedReports, removeQueuedReport, syncQueuedReports, type QueuedHealthReport } from '../utils/offlineQueue'
 import { useOnlineStatus } from '../utils/useOnlineStatus'
@@ -25,43 +24,30 @@ type ReportTab = 'ACTIVE' | 'RESOLVED'
 export default function MyReportsPage() {
   const { t } = useTranslation()
   const isOnline = useOnlineStatus()
-  const [reports, setReports] = useState<HealthReportListItem[]>([])
+  // Shared cache: the farmer dashboard's "open cases" tile reads this same
+  // entry, so arriving here from the dashboard costs no request.
+  const { data: reports = [], isPending, isError, refetch } = useMyReports()
   const [queued, setQueued] = useState<QueuedHealthReport[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
   const [syncing, setSyncing] = useState(false)
   const [tab, setTab] = useState<ReportTab>('ACTIVE')
 
-  const load = useCallback(async (cancelled?: () => boolean) => {
-    try {
-      const list = await apiClient.get<HealthReportListItem[]>('/health-reports/me')
-      if (cancelled?.()) return
-      setReports(list)
-      setError(null)
-    } catch {
-      if (cancelled?.()) return
-      setError(t('myReports.loadError'))
-    } finally {
-      if (!cancelled?.()) setLoading(false)
-    }
-  }, [t])
+  const loading = isPending
+  const error = isError ? t('myReports.loadError') : null
 
+  // Reports that were captured while offline live in localStorage, not the
+  // server cache — read them once on mount.
   useEffect(() => {
-    // PHASE 1 fix (item 2, "missing loading cleanup").
-    let cancelled = false
-    void load(() => cancelled)
     setQueued(listQueuedReports())
-    return () => {
-      cancelled = true
-    }
-  }, [load])
+  }, [])
 
   async function handleSyncNow() {
     setSyncing(true)
     try {
       await syncQueuedReports()
       setQueued(listQueuedReports())
-      await load()
+      // Pull the newly-synced reports into the shared cache so every view
+      // of this list (here and the dashboard tile) updates together.
+      await refetch()
     } finally {
       setSyncing(false)
     }

@@ -1,53 +1,34 @@
-import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 
-import { apiClient } from '../api/apiClient'
+import { useAnimals, useHerds, useMyReports } from '../api/hooks'
 import Card from '../components/Card'
+import FarmerWeatherCard from '../components/FarmerWeatherCard'
 import Icon from '../components/Icon'
 import StatCard from '../components/StatCard'
+import WeatherHealthRisksCard from '../components/WeatherHealthRisksCard'
 import { useAuth } from '../context/AuthContext'
-import type { Animal, HealthReportListItem, Herd } from '../types'
+
+// A report the farmer is still waiting on a professional for.
+const OPEN_CASE_STATUSES = ['UNDER_REVIEW', 'INVESTIGATING']
 
 export default function FarmerDashboard() {
   const { t } = useTranslation()
   const { profile } = useAuth()
 
-  // Read-only counts for the stat tiles below, using existing endpoints (no
-  // new backend routes beyond GET /health-reports/me). Purely additive to
-  // this page — nothing else about auth/routing/data flow changes.
-  const [animalCount, setAnimalCount] = useState<number | null>(null)
-  const [herdCount, setHerdCount] = useState<number | null>(null)
-  const [openCaseCount, setOpenCaseCount] = useState<number | null>(null)
+  // The three stat tiles read the same cached lists that /animals, /herds and
+  // /reports render, so opening this dashboard after visiting any of those
+  // pages costs no requests at all — and the counts are never stale relative
+  // to the list the farmer just looked at. The static content below paints
+  // immediately either way; only the numbers wait.
+  const animals = useAnimals()
+  const herds = useHerds()
+  const reports = useMyReports()
 
-  useEffect(() => {
-    let cancelled = false
-    async function loadCounts() {
-      try {
-        const [animals, herds, reports] = await Promise.all([
-          apiClient.get<Animal[]>('/animals'),
-          apiClient.get<Herd[]>('/herds'),
-          apiClient.get<HealthReportListItem[]>('/health-reports/me'),
-        ])
-        if (cancelled) return
-        setAnimalCount(animals.length)
-        setHerdCount(herds.length)
-        setOpenCaseCount(reports.filter((r) => r.status === 'UNDER_REVIEW' || r.status === 'INVESTIGATING').length)
-      } catch {
-        // Non-critical for this page — the stat tiles just show a dash if
-        // this fails; the rest of the dashboard still works.
-        if (!cancelled) {
-          setAnimalCount(null)
-          setHerdCount(null)
-          setOpenCaseCount(null)
-        }
-      }
-    }
-    void loadCounts()
-    return () => {
-      cancelled = true
-    }
-  }, [])
+  const animalCount = animals.data?.length ?? null
+  const herdCount = herds.data?.length ?? null
+  const openCaseCount =
+    reports.data?.filter((r) => OPEN_CASE_STATUSES.includes(r.status)).length ?? null
 
   return (
     <div className="page">
@@ -70,6 +51,16 @@ export default function FarmerDashboard() {
             {t('nav.report')}
           </Link>
         </Card>
+      </div>
+
+      {/* Weather lives HERE and nowhere else in the farmer experience: not
+          on the report form, not on a report's detail page. Both cards read
+          one shared cached query, and neither can block the dashboard —
+          a slow or unreachable weather provider degrades these two cards
+          alone. */}
+      <div className="weather-section">
+        <FarmerWeatherCard />
+        <WeatherHealthRisksCard />
       </div>
 
       <div className="stat-card-grid">

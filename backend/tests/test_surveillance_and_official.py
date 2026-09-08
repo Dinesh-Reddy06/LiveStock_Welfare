@@ -12,6 +12,15 @@ re-implementation of it.
 All seeded timestamps are computed relative to *now* (never hardcoded dates)
 so these tests keep passing regardless of when they're run — the engine
 itself windows everything off `datetime.now(timezone.utc)`.
+
+WHO reported matters as much as how many reports there are. The community
+engine counts INDEPENDENT HOUSEHOLDS, not reports (see
+surveillance_engine.py's module docstring), so a fixture that wants a
+community pattern must seed reports from DIFFERENT farmers — use
+`_seed_reports_from_distinct_farmers`. A loop that seeds N reports from one
+farmer is one household's opinion and correctly produces no alert at all;
+that behaviour is asserted directly in
+tests/test_individual_vs_community.py.
 """
 import sys
 import unittest
@@ -40,6 +49,11 @@ LOC_D = "loc-d"  # duplicate-avoidance / dashboard
 FARMER = "farmer-1"
 
 
+def _farmer(index: int) -> str:
+    """A distinct household id. Community detection keys off these."""
+    return f"farmer-{index + 1}"
+
+
 def _iso(days_ago: float) -> str:
     return (datetime.now(timezone.utc) - timedelta(days=days_ago)).isoformat()
 
@@ -48,10 +62,10 @@ def _seed_locations(fake: FakeSupabase):
     fake.seed(
         "locations",
         [
-            {"id": LOC_A, "village": "Alpha", "block": "Alpha Block", "district": "Alpha Dt", "state": "AP"},
-            {"id": LOC_B, "village": "Bravo", "block": "Bravo Block", "district": "Bravo Dt", "state": "AP"},
-            {"id": LOC_C, "village": "Charlie", "block": "Charlie Block", "district": "Charlie Dt", "state": "AP"},
-            {"id": LOC_D, "village": "Delta", "block": "Delta Block", "district": "Delta Dt", "state": "AP"},
+            {"id": LOC_A, "village": "Alpha", "block": "Alpha Block", "district": "Alpha Dt", "state": "Andhra Pradesh"},
+            {"id": LOC_B, "village": "Bravo", "block": "Bravo Block", "district": "Bravo Dt", "state": "Andhra Pradesh"},
+            {"id": LOC_C, "village": "Charlie", "block": "Charlie Block", "district": "Charlie Dt", "state": "Andhra Pradesh"},
+            {"id": LOC_D, "village": "Delta", "block": "Delta Block", "district": "Delta Dt", "state": "Andhra Pradesh"},
         ],
     )
     fake.seed(
@@ -69,13 +83,14 @@ def _seed_locations(fake: FakeSupabase):
 
 
 def _seed_report(fake, report_id, location_id, days_ago, symptom_ids=(), death_count=0,
-                  affected_count=5, triage_level="MEDIUM", animal_type="CATTLE"):
+                  affected_count=5, triage_level="MEDIUM", animal_type="CATTLE",
+                  reporter_id=FARMER):
     fake.seed(
         "health_reports",
         [
             {
                 "id": report_id,
-                "reporter_id": FARMER,
+                "reporter_id": reporter_id,
                 "animal_id": None,
                 "herd_id": None,
                 "location_id": location_id,
@@ -99,6 +114,17 @@ def _seed_report(fake, report_id, location_id, days_ago, symptom_ids=(), death_c
     )
 
 
+def _seed_reports_from_distinct_farmers(fake, prefix, location_id, count, **kwargs):
+    """Seed `count` reports at one location, each from a DIFFERENT household.
+
+    This is what community evidence actually looks like. Seeding the same
+    number of reports from one farmer is a different scenario entirely and
+    must not raise an alert — see test_individual_vs_community.py.
+    """
+    for i in range(count):
+        _seed_report(fake, f"{prefix}{i}", location_id, reporter_id=_farmer(i), **kwargs)
+
+
 class SurveillanceEngineTestCase(unittest.TestCase):
     def setUp(self):
         self.fake = FakeSupabase()
@@ -114,8 +140,10 @@ class SurveillanceEngineTestCase(unittest.TestCase):
     # -- symptom cluster ---------------------------------------------------
 
     def test_symptom_cluster_detected_when_threshold_met(self):
-        for i in range(3):
-            _seed_report(self.fake, f"c{i}", LOC_A, days_ago=1, symptom_ids=["s-fever"])
+        # Three INDEPENDENT households describing the same sign.
+        _seed_reports_from_distinct_farmers(
+            self.fake, "c", LOC_A, 3, days_ago=1, symptom_ids=["s-fever"]
+        )
         touched = surveillance_engine.run_detection(location_id=LOC_A)
         types = {a["alert_type"] for a in touched}
         self.assertIn("SYMPTOM_CLUSTER", types)
@@ -123,23 +151,33 @@ class SurveillanceEngineTestCase(unittest.TestCase):
         self.assertEqual(alert["report_count"], 3)
         self.assertIn("FEVER", alert["description"])
 
-    def test_symptom_cluster_not_detected_below_threshold(self):
+    def test_symptom_cluster_not_detected_from_a_single_household(self):
+        # Two reports, but both from the same farmer: one household's
+        # opinion, not a community pattern.
         for i in range(2):
             _seed_report(self.fake, f"c{i}", LOC_A, days_ago=1, symptom_ids=["s-fever"])
         touched = surveillance_engine.run_detection(location_id=LOC_A)
         self.assertEqual(touched, [])
 
     def test_symptom_cluster_ignores_reports_outside_cluster_window(self):
-        for i in range(3):
-            _seed_report(self.fake, f"old{i}", LOC_A, days_ago=25, symptom_ids=["s-fever"])
+        _seed_reports_from_distinct_farmers(
+            self.fake, "old", LOC_A, 3, days_ago=25, symptom_ids=["s-fever"]
+        )
         touched = surveillance_engine.run_detection(location_id=LOC_A)
         self.assertEqual(touched, [])
 
     # -- high mortality ------------------------------------------------------
 
     def test_high_mortality_detected_on_absolute_deaths(self):
-        _seed_report(self.fake, "m1", LOC_B, days_ago=1, death_count=2, affected_count=10)
-        _seed_report(self.fake, "m2", LOC_B, days_ago=2, death_count=2, affected_count=10)
+        # Deaths on two DIFFERENT farms — the community-evidence gate.
+        _seed_report(
+            self.fake, "m1", LOC_B, days_ago=1, death_count=2, affected_count=10,
+            reporter_id=_farmer(0),
+        )
+        _seed_report(
+            self.fake, "m2", LOC_B, days_ago=2, death_count=2, affected_count=10,
+            reporter_id=_farmer(1),
+        )
         touched = surveillance_engine.run_detection(location_id=LOC_B)
         types = {a["alert_type"] for a in touched}
         self.assertIn("HIGH_MORTALITY", types)
@@ -160,45 +198,75 @@ class SurveillanceEngineTestCase(unittest.TestCase):
     def test_high_mortality_rate_triggers_once_sample_is_large_enough(self):
         # Same ~33% mortality rate as a small-sample case, but with enough
         # affected animals (>= HIGH_MORTALITY_MIN_AFFECTED_FOR_RATE) that the
-        # rate is meaningful — and still well under the absolute-deaths
-        # threshold, so this is exercising the rate path specifically.
-        _seed_report(self.fake, "m1", LOC_B, days_ago=1, death_count=1, affected_count=3)
-        _seed_report(self.fake, "m2", LOC_B, days_ago=2, death_count=1, affected_count=3)
+        # rate is meaningful — and still under the absolute-deaths threshold,
+        # so this exercises the rate path specifically. Two households, so
+        # the independent-source gate is satisfied.
+        _seed_report(
+            self.fake, "m1", LOC_B, days_ago=1, death_count=1, affected_count=3,
+            reporter_id=_farmer(0),
+        )
+        _seed_report(
+            self.fake, "m2", LOC_B, days_ago=2, death_count=1, affected_count=3,
+            reporter_id=_farmer(1),
+        )
         touched = surveillance_engine.run_detection(location_id=LOC_B)
         types = {a["alert_type"] for a in touched}
         self.assertIn("HIGH_MORTALITY", types)
         alert = next(a for a in touched if a["alert_type"] == "HIGH_MORTALITY")
-        self.assertIn("6 affected animal(s)", alert["signals"][0])
+        self.assertIn("6 affected animal(s)", alert["description"])
 
     # -- unusual increase ------------------------------------------------
 
     def test_unusual_increase_detected_with_no_baseline(self):
-        for i in range(3):
-            _seed_report(self.fake, f"i{i}", LOC_C, days_ago=1, symptom_ids=["s-cough"])
+        _seed_reports_from_distinct_farmers(
+            self.fake, "i", LOC_C, 3, days_ago=1, symptom_ids=["s-cough"]
+        )
         touched = surveillance_engine.run_detection(location_id=LOC_C)
         types = {a["alert_type"] for a in touched}
         self.assertIn("UNUSUAL_INCREASE", types)
 
     def test_unusual_increase_not_triggered_below_floor(self):
+        # One household reporting once is never a spike.
         _seed_report(self.fake, "i0", LOC_C, days_ago=1)
         touched = surveillance_engine.run_detection(location_id=LOC_C)
         self.assertEqual(touched, [])
 
     # -- severity booster --------------------------------------------------
 
-    def test_severe_triage_boosts_score_and_signals(self):
-        for i in range(3):
-            _seed_report(self.fake, f"sv{i}", LOC_A, days_ago=1, symptom_ids=["s-fever"], triage_level="URGENT")
+    def test_severe_triage_raises_the_community_score(self):
+        """Severity is a modifier, not a driver.
+
+        Asserted as a comparison rather than against a fixed number: the
+        point is that independently-severe households push the score up, not
+        that severity alone reaches any particular level. Severity can never
+        create community risk without independent sources — that is covered
+        in test_individual_vs_community.py.
+        """
+        mild = FakeSupabase()
+        _seed_locations(mild)
+        _seed_reports_from_distinct_farmers(
+            mild, "sv", LOC_A, 3, days_ago=1, symptom_ids=["s-fever"], triage_level="LOW"
+        )
+        with unittest.mock.patch.object(surveillance_engine, "get_supabase_admin", return_value=mild), \
+             unittest.mock.patch.object(geo_service, "get_supabase_admin", return_value=mild):
+            mild_reports = surveillance_engine._fetch_reports_by_location(LOC_A)[LOC_A]
+            _, mild_score, _ = surveillance_engine.assess_location(LOC_A, mild_reports)
+
+        _seed_reports_from_distinct_farmers(
+            self.fake, "sv", LOC_A, 3, days_ago=1, symptom_ids=["s-fever"], triage_level="URGENT"
+        )
         touched = surveillance_engine.run_detection(location_id=LOC_A)
         alert = next(a for a in touched if a["alert_type"] == "SYMPTOM_CLUSTER")
-        self.assertTrue(any("HIGH or URGENT" in s for s in alert["signals"]))
-        self.assertGreaterEqual(alert["risk_score"], 70)  # boosted into HIGH
+
+        self.assertTrue(any("high or urgent severity" in sig for sig in alert["signals"]))
+        self.assertGreater(alert["risk_score"], mild_score)
 
     # -- duplicate avoidance -------------------------------------------------
 
     def test_rerunning_detection_upserts_instead_of_duplicating(self):
-        for i in range(3):
-            _seed_report(self.fake, f"d{i}", LOC_D, days_ago=1, symptom_ids=["s-fever"])
+        _seed_reports_from_distinct_farmers(
+            self.fake, "d", LOC_D, 3, days_ago=1, symptom_ids=["s-fever"]
+        )
         surveillance_engine.run_detection(location_id=LOC_D)
         surveillance_engine.run_detection(location_id=LOC_D)
         cluster_alerts = [
@@ -211,15 +279,17 @@ class SurveillanceEngineTestCase(unittest.TestCase):
         # coupled to whether UNUSUAL_INCREASE also happens to fire on the
         # same seeded reports — both detectors legitimately can, and do,
         # fire off the same underlying data; that's expected, not a bug.
-        for i in range(3):
-            _seed_report(self.fake, f"r{i}", LOC_D, days_ago=1, symptom_ids=["s-fever"])
+        _seed_reports_from_distinct_farmers(
+            self.fake, "r", LOC_D, 3, days_ago=1, symptom_ids=["s-fever"]
+        )
         surveillance_engine.run_detection(location_id=LOC_D)
         cluster_alert = next(
             a for a in self.fake.tables["alerts"] if a["location_id"] == LOC_D and a["alert_type"] == "SYMPTOM_CLUSTER"
         )
         cluster_alert["status"] = "RESOLVED"
-        for i in range(3):
-            _seed_report(self.fake, f"r2-{i}", LOC_D, days_ago=1, symptom_ids=["s-fever"])
+        _seed_reports_from_distinct_farmers(
+            self.fake, "r2-", LOC_D, 3, days_ago=1, symptom_ids=["s-fever"]
+        )
         surveillance_engine.run_detection(location_id=LOC_D)
         cluster_alerts = [
             a for a in self.fake.tables["alerts"] if a["location_id"] == LOC_D and a["alert_type"] == "SYMPTOM_CLUSTER"
@@ -228,18 +298,26 @@ class SurveillanceEngineTestCase(unittest.TestCase):
         self.assertEqual(sum(1 for a in cluster_alerts if a["status"] == "ACTIVE"), 1)
 
     def test_run_detection_scoped_to_one_location_does_not_touch_others(self):
-        for i in range(3):
-            _seed_report(self.fake, f"c{i}", LOC_A, days_ago=1, symptom_ids=["s-fever"])
-        for i in range(3):
-            _seed_report(self.fake, f"i{i}", LOC_C, days_ago=1, symptom_ids=["s-cough"])
+        _seed_reports_from_distinct_farmers(
+            self.fake, "c", LOC_A, 3, days_ago=1, symptom_ids=["s-fever"]
+        )
+        _seed_reports_from_distinct_farmers(
+            self.fake, "i", LOC_C, 3, days_ago=1, symptom_ids=["s-cough"]
+        )
         touched = surveillance_engine.run_detection(location_id=LOC_A)
+        self.assertTrue(touched, "fixture should produce at least one alert")
         self.assertTrue(all(a["location_id"] == LOC_A for a in touched))
 
     # -- integration: submitting a real report triggers detection -----------
 
     def test_submitting_health_report_triggers_detection_for_its_location(self):
+        # Two other households already reported here; FARMER's submission
+        # below makes it three independent sources.
         for i in range(2):
-            _seed_report(self.fake, f"pre{i}", LOC_A, days_ago=1, symptom_ids=["s-fever"])
+            _seed_report(
+                self.fake, f"pre{i}", LOC_A, days_ago=1, symptom_ids=["s-fever"],
+                reporter_id=f"other-farmer-{i}",
+            )
         # Same exact address text as LOC_A -- get_or_create_location resolves
         # back to that same row (this is what lets the surveillance engine
         # detect a cluster across independently-submitted reports; see
@@ -247,7 +325,7 @@ class SurveillanceEngineTestCase(unittest.TestCase):
         payload = HealthReportCreate(
             animal_id=None,
             herd_id=None,
-            address={"village": "Alpha", "block": "Alpha Block", "district": "Alpha Dt", "state": "AP"},
+            address={"village": "Alpha", "block": "Alpha Block", "district": "Alpha Dt", "state": "Andhra Pradesh"},
             animal_type="CATTLE",
             affected_count=4,
             death_count=0,
@@ -268,7 +346,7 @@ class SurveillanceEngineTestCase(unittest.TestCase):
         # block a farmer's report from being saved.
         payload = HealthReportCreate(
             animal_id=None, herd_id=None,
-            address={"village": "Alpha", "block": "Alpha Block", "district": "Alpha Dt", "state": "AP"},
+            address={"village": "Alpha", "block": "Alpha Block", "district": "Alpha Dt", "state": "Andhra Pradesh"},
             animal_type="CATTLE",
             affected_count=1, death_count=0, symptoms_started_at=None,
             condition_trend="STABLE", description="d", symptom_ids=["s-fever"],
@@ -313,10 +391,12 @@ class OfficialServiceTestCase(unittest.TestCase):
         self.assertEqual(summary.high_urgent_reports, 1)
 
     def test_dashboard_recent_alerts_are_pii_free_and_sorted_by_severity(self):
-        for i in range(3):
-            _seed_report(self.fake, f"m{i}", LOC_A, days_ago=1, symptom_ids=["s-fever"])
-        for i in range(3):
-            _seed_report(self.fake, f"n{i}", LOC_B, days_ago=1, death_count=2, affected_count=5)
+        _seed_reports_from_distinct_farmers(
+            self.fake, "m", LOC_A, 3, days_ago=1, symptom_ids=["s-fever"]
+        )
+        _seed_reports_from_distinct_farmers(
+            self.fake, "n", LOC_B, 3, days_ago=1, death_count=2, affected_count=5
+        )
         surveillance_engine.run_detection(location_id=LOC_A)
         surveillance_engine.run_detection(location_id=LOC_B)
         summary = official_service.get_dashboard_summary(OFFICIAL)
@@ -326,8 +406,9 @@ class OfficialServiceTestCase(unittest.TestCase):
             self.assertFalse(hasattr(item, "phone_number"))
 
     def test_list_alerts_filters_by_status(self):
-        for i in range(3):
-            _seed_report(self.fake, f"c{i}", LOC_A, days_ago=1, symptom_ids=["s-fever"])
+        _seed_reports_from_distinct_farmers(
+            self.fake, "c", LOC_A, 3, days_ago=1, symptom_ids=["s-fever"]
+        )
         surveillance_engine.run_detection(location_id=LOC_A)
         active = official_service.list_alerts(OFFICIAL, status="ACTIVE")
         resolved = official_service.list_alerts(OFFICIAL, status="RESOLVED")
@@ -336,8 +417,9 @@ class OfficialServiceTestCase(unittest.TestCase):
         self.assertEqual(len(resolved), 0)
 
     def test_alert_detail_has_no_reporter_identity_fields(self):
-        for i in range(3):
-            _seed_report(self.fake, f"c{i}", LOC_A, days_ago=1, symptom_ids=["s-fever"])
+        _seed_reports_from_distinct_farmers(
+            self.fake, "c", LOC_A, 3, days_ago=1, symptom_ids=["s-fever"]
+        )
         surveillance_engine.run_detection(location_id=LOC_A)
         alert_id = self.fake.tables["alerts"][0]["id"]
         detail = official_service.get_alert_detail(OFFICIAL, alert_id)
@@ -354,16 +436,18 @@ class OfficialServiceTestCase(unittest.TestCase):
         self.assertEqual(ctx.exception.status_code, 404)
 
     def test_update_alert_status_success(self):
-        for i in range(3):
-            _seed_report(self.fake, f"c{i}", LOC_A, days_ago=1, symptom_ids=["s-fever"])
+        _seed_reports_from_distinct_farmers(
+            self.fake, "c", LOC_A, 3, days_ago=1, symptom_ids=["s-fever"]
+        )
         surveillance_engine.run_detection(location_id=LOC_A)
         alert_id = self.fake.tables["alerts"][0]["id"]
         detail = official_service.update_alert_status(OFFICIAL, alert_id, "INVESTIGATING")
         self.assertEqual(detail.status, "INVESTIGATING")
 
     def test_update_alert_status_rejects_invalid_value(self):
-        for i in range(3):
-            _seed_report(self.fake, f"c{i}", LOC_A, days_ago=1, symptom_ids=["s-fever"])
+        _seed_reports_from_distinct_farmers(
+            self.fake, "c", LOC_A, 3, days_ago=1, symptom_ids=["s-fever"]
+        )
         surveillance_engine.run_detection(location_id=LOC_A)
         alert_id = self.fake.tables["alerts"][0]["id"]
         with self.assertRaises(OfficialError) as ctx:
@@ -376,10 +460,12 @@ class OfficialServiceTestCase(unittest.TestCase):
         self.assertEqual(ctx.exception.status_code, 404)
 
     def test_recompute_all_alerts_scans_every_location(self):
-        for i in range(3):
-            _seed_report(self.fake, f"c{i}", LOC_A, days_ago=1, symptom_ids=["s-fever"])
-        for i in range(3):
-            _seed_report(self.fake, f"n{i}", LOC_B, days_ago=1, death_count=2, affected_count=5)
+        _seed_reports_from_distinct_farmers(
+            self.fake, "c", LOC_A, 3, days_ago=1, symptom_ids=["s-fever"]
+        )
+        _seed_reports_from_distinct_farmers(
+            self.fake, "n", LOC_B, 3, days_ago=1, death_count=2, affected_count=5
+        )
         items = official_service.recompute_all_alerts(OFFICIAL)
         locations_touched = {item.location.id for item in items if item.location}
         self.assertIn(LOC_A, locations_touched)
