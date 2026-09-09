@@ -63,7 +63,7 @@ export default function MyReportsPage() {
   const visibleReports = tab === 'ACTIVE' ? activeReports : resolvedReports
 
   return (
-    <div className="page">
+    <div className="page reports-page">
       <PageHeader
         title={t('myReports.heading')}
         description={t('myReports.description')}

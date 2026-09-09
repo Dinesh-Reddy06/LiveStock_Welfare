@@ -114,7 +114,7 @@ export default function FinishSetupPage() {
           ? t('auth.finishSetup.infoWithError', { error: profileError })
           : t('auth.finishSetup.infoNoError')}
       </Alert>
-      <div className="form">
+      <div className="form auth-form finish-setup-form">
         <label>
           {t('auth.finishSetup.fullName')}
           <input value={fullName} onChange={(e) => setFullName(e.target.value)} />

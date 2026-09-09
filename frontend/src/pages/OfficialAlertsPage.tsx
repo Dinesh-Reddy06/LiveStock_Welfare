@@ -46,7 +46,7 @@ export default function OfficialAlertsPage() {
   }
 
   return (
-    <div className="page">
+    <div className="page surveillance-alerts-page">
       <PageHeader title={t('officialAlerts.heading')} description={t('officialAlerts.description')}>
         <button type="button" className="button-secondary" onClick={() => void handleRefreshAlerts()} disabled={refreshing}>
           <Icon name="refresh" size={15} />

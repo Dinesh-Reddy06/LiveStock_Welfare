@@ -76,7 +76,7 @@ export default function VetCaseDetailPage() {
   const isMine = Boolean(detail.assigned_vet_id) && detail.status !== 'RESOLVED'
 
   return (
-    <div className="page page-detail">
+    <div className="page page-detail case-detail-page">
       <div>
         <Link to="/vet/cases" className="icon-link">
           <Icon name="arrowLeft" size={14} />

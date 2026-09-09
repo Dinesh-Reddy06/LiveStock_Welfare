@@ -91,6 +91,28 @@ function RecenterOnVillage({ center, zoom }: { center: [number, number] | null; 
   return null
 }
 
+/** Keep Leaflet's internal viewport aligned with responsive form panels. */
+function SyncMapSize() {
+  const map = useMap()
+
+  useEffect(() => {
+    const container = map.getContainer()
+    const invalidate = () => map.invalidateSize({ pan: false, animate: false })
+    const frame = requestAnimationFrame(invalidate)
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(invalidate) : null
+
+    invalidate()
+    observer?.observe(container)
+
+    return () => {
+      cancelAnimationFrame(frame)
+      observer?.disconnect()
+    }
+  }, [map])
+
+  return null
+}
+
 export interface LocationPickerProps {
   /** The current pin, or null when nothing has been placed yet. */
   latitude: number | null
@@ -132,11 +154,15 @@ export default function LocationPicker({
   const initialZoom = position ? PIN_ZOOM : villageCenter ? VILLAGE_ZOOM : INDIA_ZOOM
 
   return (
-    <div className="location-picker">
+    <div className="location-picker location-picker-premium">
       <span className="form-label-text">{label ?? t('locationPicker.label')}</span>
       <p className="field-hint">{hint ?? t('locationPicker.hint')}</p>
 
       <div className="location-picker-frame">
+        <div className="location-picker-toolbar">
+          <span><Icon name="mapPin" size={14} /> {t('locationPicker.mapTitle')}</span>
+          <span>{pinned ? t('locationPicker.adjustPin') : t('locationPicker.tapToPin')}</span>
+        </div>
         <MapContainer
           center={initialCenter}
           zoom={initialZoom}
@@ -144,6 +170,7 @@ export default function LocationPicker({
           className="location-picker-canvas"
         >
           <TileLayer url={OSM_TILE_URL} attribution={OSM_ATTRIBUTION} maxZoom={OSM_MAX_ZOOM} />
+          <SyncMapSize />
           <ClickToPlace onPick={onChange} />
           {/* Only follows the VILLAGE, never the pin — see the component. */}
           <RecenterOnVillage

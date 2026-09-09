@@ -18,6 +18,11 @@ interface NavItem {
   icon: IconName
 }
 
+interface NavGroup {
+  labelKey: string
+  items: NavItem[]
+}
+
 const FARMER_NAV_ITEMS: NavItem[] = [
   { to: '/dashboard', labelKey: 'nav.dashboard', icon: 'dashboard' },
   { to: '/report', labelKey: 'nav.report', icon: 'report' },
@@ -25,6 +30,13 @@ const FARMER_NAV_ITEMS: NavItem[] = [
   { to: '/animals', labelKey: 'nav.animals', icon: 'animal' },
   { to: '/herds', labelKey: 'nav.herds', icon: 'herd' },
   { to: '/profile', labelKey: 'nav.profile', icon: 'user' },
+]
+
+const FARMER_NAV_GROUPS: NavGroup[] = [
+  { labelKey: 'nav.dashboard', items: [FARMER_NAV_ITEMS[0]] },
+  { labelKey: 'nav.report', items: [FARMER_NAV_ITEMS[1], FARMER_NAV_ITEMS[2]] },
+  { labelKey: 'nav.animals', items: [FARMER_NAV_ITEMS[3], FARMER_NAV_ITEMS[4]] },
+  { labelKey: 'nav.profile', items: [FARMER_NAV_ITEMS[5]] },
 ]
 
 // A veterinarian's UI is deliberately a different, much smaller nav — no
@@ -36,6 +48,11 @@ const VET_NAV_ITEMS: NavItem[] = [
   { to: '/profile', labelKey: 'nav.profile', icon: 'user' },
 ]
 
+const VET_NAV_GROUPS: NavGroup[] = [
+  { labelKey: 'nav.vetCases', items: [VET_NAV_ITEMS[0]] },
+  { labelKey: 'nav.profile', items: [VET_NAV_ITEMS[1]] },
+]
+
 // MAJOR PHASE 1, section A: a para-vet's nav is deliberately just as small
 // as a vet's — their case queue plus profile. They have no report-submission
 // or animal/herd-management concepts of their own (those stay farmer-only),
@@ -44,6 +61,11 @@ const VET_NAV_ITEMS: NavItem[] = [
 const PARA_VET_NAV_ITEMS: NavItem[] = [
   { to: '/para-vet/cases', labelKey: 'nav.paraVetCases', icon: 'stethoscope' },
   { to: '/profile', labelKey: 'nav.profile', icon: 'user' },
+]
+
+const PARA_VET_NAV_GROUPS: NavGroup[] = [
+  { labelKey: 'nav.paraVetCases', items: [PARA_VET_NAV_ITEMS[0]] },
+  { labelKey: 'nav.profile', items: [PARA_VET_NAV_ITEMS[1]] },
 ]
 
 // An official's UI is community-level surveillance only — no
@@ -59,6 +81,23 @@ const OFFICIAL_NAV_ITEMS: NavItem[] = [
   { to: '/profile', labelKey: 'nav.profile', icon: 'user' },
 ]
 
+const OFFICIAL_NAV_GROUPS: NavGroup[] = [
+  { labelKey: 'nav.officialDashboard', items: [OFFICIAL_NAV_ITEMS[0]] },
+  { labelKey: 'nav.alerts', items: [OFFICIAL_NAV_ITEMS[1], OFFICIAL_NAV_ITEMS[2]] },
+  { labelKey: 'nav.trends', items: [OFFICIAL_NAV_ITEMS[3], OFFICIAL_NAV_ITEMS[4]] },
+  { labelKey: 'nav.profile', items: [OFFICIAL_NAV_ITEMS[5]] },
+]
+
+const ADMIN_NAV_ITEMS: NavItem[] = [
+  { to: '/admin/applications', labelKey: 'nav.adminApplications', icon: 'shield' },
+  { to: '/profile', labelKey: 'nav.profile', icon: 'user' },
+]
+
+const ADMIN_NAV_GROUPS: NavGroup[] = [
+  { labelKey: 'nav.adminApplications', items: [ADMIN_NAV_ITEMS[0]] },
+  { labelKey: 'nav.profile', items: [ADMIN_NAV_ITEMS[1]] },
+]
+
 // A role this frontend has no dedicated section for (see NoAccessPage) —
 // only the profile link, so the nav never shows a link the current role
 // isn't allowed to open.
@@ -70,16 +109,18 @@ export default function Layout() {
   const location = useLocation()
   const [drawerOpen, setDrawerOpen] = useState(false)
 
-  const navItems =
+  const navGroups =
     profile?.role === 'VETERINARIAN'
-      ? VET_NAV_ITEMS
+      ? VET_NAV_GROUPS
       : profile?.role === 'PARA_VET'
-        ? PARA_VET_NAV_ITEMS
+        ? PARA_VET_NAV_GROUPS
         : profile?.role === 'FARMER'
-          ? FARMER_NAV_ITEMS
+          ? FARMER_NAV_GROUPS
           : profile?.role === 'OFFICIAL'
-            ? OFFICIAL_NAV_ITEMS
-            : MINIMAL_NAV_ITEMS
+            ? OFFICIAL_NAV_GROUPS
+            : profile?.role === 'ADMIN'
+              ? ADMIN_NAV_GROUPS
+              : [{ labelKey: 'nav.profile', items: MINIMAL_NAV_ITEMS }]
 
   // Close the mobile drawer automatically whenever the route changes, so a
   // farmer tapping a nav link doesn't have to also tap the backdrop.
@@ -113,19 +154,38 @@ export default function Layout() {
 
   const navLinks = (
     <nav className="app-nav" aria-label="Primary">
-      {navItems.map((item) => (
-        <Link
-          key={item.to}
-          to={item.to}
-          className={`app-nav-link${isActive(item.to) ? ' app-nav-link-active' : ''}`}
-          aria-current={isActive(item.to) ? 'page' : undefined}
-        >
-          <Icon name={item.icon} size={19} />
-          {t(item.labelKey)}
-        </Link>
+      {navGroups.map((group, groupIndex) => (
+        <div className="app-nav-group" key={`${group.labelKey}-${groupIndex}`}>
+          <span className="app-nav-group-label">{t(group.labelKey)}</span>
+          {group.items.map((item) => {
+            const active = isActive(item.to)
+            return (
+              <Link
+                key={item.to}
+                to={item.to}
+                className={`app-nav-link${active ? ' app-nav-link-active' : ''}`}
+                aria-current={active ? 'page' : undefined}
+              >
+                <Icon name={item.icon} size={19} />
+                <span>{t(item.labelKey)}</span>
+                {active && <span className="app-nav-link-marker" aria-hidden="true" />}
+              </Link>
+            )
+          })}
+        </div>
       ))}
     </nav>
   )
+
+  const roleLabel = profile?.role === 'ADMIN'
+    ? t('nav.adminApplications')
+    : profile?.role === 'OFFICIAL'
+      ? t('nav.officialDashboard')
+      : profile?.role === 'VETERINARIAN'
+        ? t('nav.vetCases')
+        : profile?.role === 'PARA_VET'
+          ? t('nav.paraVetCases')
+          : t('nav.dashboard')
 
   return (
     <div className="app-shell">
@@ -170,7 +230,21 @@ export default function Layout() {
       <OfflineSyncStatus />
 
       <div className="app-body">
-        <aside className="app-sidebar">{navLinks}</aside>
+        <aside className="app-sidebar">
+          <div className="app-sidebar-context">
+            <span className="app-sidebar-eyebrow">{t('app.title')}</span>
+            <strong>{roleLabel}</strong>
+            {profile?.primary_district && <span>{profile.primary_district}</span>}
+          </div>
+          {navLinks}
+          <div className="app-sidebar-footer">
+            <span className="app-sidebar-avatar"><Icon name="user" size={16} /></span>
+            <div>
+              <strong>{profile?.full_name}</strong>
+              <Link to="/profile">{t('nav.profile')}</Link>
+            </div>
+          </div>
+        </aside>
 
         {drawerOpen && (
           <div className="app-drawer-backdrop" onClick={() => setDrawerOpen(false)} aria-hidden="true" />
@@ -193,6 +267,13 @@ export default function Layout() {
             </button>
           </div>
           {navLinks}
+          <div className="app-sidebar-footer">
+            <span className="app-sidebar-avatar"><Icon name="user" size={16} /></span>
+            <div>
+              <strong>{profile?.full_name}</strong>
+              <Link to="/profile">{t('nav.profile')}</Link>
+            </div>
+          </div>
         </aside>
 
         <main className="app-main" id="main-content">

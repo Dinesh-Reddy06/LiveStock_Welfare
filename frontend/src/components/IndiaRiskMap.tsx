@@ -1,6 +1,6 @@
 import 'leaflet/dist/leaflet.css'
 
-import { useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { CircleMarker, MapContainer, Popup, TileLayer, Tooltip, useMap } from 'react-leaflet'
 import { useTranslation } from 'react-i18next'
 import type { LatLngBoundsExpression, Map as LeafletMap } from 'leaflet'
@@ -101,6 +101,28 @@ function FitToData({ points }: { points: Array<[number, number]> }) {
   return null
 }
 
+/** Re-measure the map after route transitions, responsive changes, or card resize. */
+function SyncMapSize() {
+  const map = useMap()
+
+  useEffect(() => {
+    const container = map.getContainer()
+    const invalidate = () => map.invalidateSize({ pan: false, animate: false })
+    const frame = requestAnimationFrame(invalidate)
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(invalidate) : null
+
+    invalidate()
+    observer?.observe(container)
+
+    return () => {
+      cancelAnimationFrame(frame)
+      observer?.disconnect()
+    }
+  }, [map])
+
+  return null
+}
+
 interface IndiaRiskMapProps {
   data: GeospatialRiskData
 }
@@ -145,6 +167,7 @@ export default function IndiaRiskMap({ data }: IndiaRiskMapProps) {
           worldCopyJump={false}
         >
           <TileLayer url={OSM_TILE_URL} attribution={OSM_ATTRIBUTION} maxZoom={OSM_MAX_ZOOM} />
+          <SyncMapSize />
           <FitToData points={points} />
 
           {ordered.map((village) => {

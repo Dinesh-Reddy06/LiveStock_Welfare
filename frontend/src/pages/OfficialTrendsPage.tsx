@@ -34,7 +34,7 @@ export default function OfficialTrendsPage() {
   const error = isError ? t('officialTrends.loadError') : null
 
   return (
-    <div className="page">
+    <div className="page surveillance-trends-page">
       <PageHeader
         title={t('officialTrends.heading')}
         description={trends ? t('officialTrends.description', { days: trends.window_days }) : undefined}

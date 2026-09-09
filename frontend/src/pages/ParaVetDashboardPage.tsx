@@ -74,7 +74,7 @@ export default function ParaVetDashboardPage() {
   const resolvedCases = cases.filter((c) => c.status === 'RESOLVED')
 
   return (
-    <div className="page">
+    <div className="page professional-queue-page para-vet-queue-page">
       <PageHeader title={t('paraVetDashboard.heading')} description={t('paraVetDashboard.description')} />
 
       {/* PHASE 1 (item 3): coverage is registered once at signup, shown

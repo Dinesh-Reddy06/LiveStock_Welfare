@@ -35,7 +35,7 @@ export default function OfficialGeospatialRiskPage() {
   const error = isError ? t('officialGeospatialRisk.loadError') : null
 
   return (
-    <div className="page">
+    <div className="page surveillance-map-page">
       <PageHeader
         title={t('officialGeospatialRisk.heading')}
         description={data ? t('officialGeospatialRisk.description', { days: data.window_days }) : undefined}

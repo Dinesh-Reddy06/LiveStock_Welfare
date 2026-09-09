@@ -107,7 +107,7 @@ export default function VetDashboardPage() {
   const mineResolved = cases.filter((c) => c.assigned_to_me && c.status === 'RESOLVED')
 
   return (
-    <div className="page">
+    <div className="page professional-queue-page">
       <PageHeader title={t('vetDashboard.heading')} description={t('vetDashboard.description')} />
 
       {/* PHASE 1 (item 3): coverage is registered once at signup and shown

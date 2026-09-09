@@ -273,13 +273,13 @@ export default function ReportHealthIssue() {
     : undefined
 
   return (
-    <div className="page page-narrow">
+    <div className="page page-narrow farmer-report-page">
       <div>
         <h1>{t('report.heading')}</h1>
         <p className="page-header-description">{t('report.subheading')}</p>
       </div>
 
-      <form onSubmit={handleSubmit} className="form">
+      <form onSubmit={handleSubmit} className="form farmer-report-form">
         {(animals.length > 0 || herds.length > 0) && (
           <Card className="form-section">
             <h2 className="section-heading">

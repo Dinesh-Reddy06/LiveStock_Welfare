@@ -118,7 +118,7 @@ export default function ParaVetCaseDetailPage() {
       : null
 
   return (
-    <div className="page page-detail">
+    <div className="page page-detail case-detail-page para-vet-detail-page">
       <div>
         <Link to="/para-vet/cases" className="icon-link">
           <Icon name="arrowLeft" size={14} />

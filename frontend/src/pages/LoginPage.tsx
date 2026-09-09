@@ -32,8 +32,8 @@ export default function LoginPage() {
   }
 
   return (
-    <AuthShell title={t('auth.login.title')} subtitle={t('auth.login.subtitle')}>
-      <form onSubmit={handleSubmit} className="form">
+    <AuthShell title={t('auth.login.title')} subtitle={t('auth.login.subtitle')} className="auth-page-login">
+      <form onSubmit={handleSubmit} className="form auth-form login-form">
         <label>
           {t('auth.login.email')}
           <input

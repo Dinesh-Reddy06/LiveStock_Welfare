@@ -11,6 +11,7 @@ import RoleCoverageFields, {
   isRoleCoverageComplete,
   type RoleCoverageValue,
 } from '../components/RoleCoverageFields'
+import Icon from '../components/Icon'
 import VerificationDocumentUploader from '../components/VerificationDocumentUploader'
 import { useAuth } from '../context/AuthContext'
 import type { Address, Profile, Role } from '../types'
@@ -143,116 +144,132 @@ export default function SignupPage() {
   }
 
   return (
-    <AuthShell title={t('auth.signup.title')} subtitle={t('auth.signup.subtitle')}>
-      <form onSubmit={handleSubmit} className="form">
-        <div className="radio-group" role="radiogroup" aria-label="Account type">
-          {signupRoleOptions.map((option) => (
-            <label
-              key={option.value}
-              className={`radio-chip${role === option.value ? ' radio-chip-selected' : ''}`}
-              title={option.description}
-            >
-              <input
-                type="radio"
-                name="role"
-                checked={role === option.value}
-                onChange={() => setRole(option.value)}
-              />
-              {option.label}
-            </label>
-          ))}
+    <AuthShell title={t('auth.signup.title')} subtitle={t('auth.signup.subtitle')} className="auth-page-signup">
+      <form onSubmit={handleSubmit} className="form signup-form">
+        <div className="signup-form-section signup-role-section">
+          <div className="signup-section-heading">
+            <span className="signup-section-kicker">01</span>
+            <div>
+              <h2>{t('auth.signup.roleHeading')}</h2>
+              <p>{t('auth.signup.roleHint')}</p>
+            </div>
+          </div>
+          <div className="signup-role-grid" role="radiogroup" aria-label="Account type">
+            {signupRoleOptions.map((option) => (
+              <label
+                key={option.value}
+                className={`signup-role-card${role === option.value ? ' signup-role-card-selected' : ''}`}
+                title={option.description}
+              >
+                <input
+                  type="radio"
+                  name="role"
+                  checked={role === option.value}
+                  onChange={() => setRole(option.value)}
+                />
+                <span className="signup-role-card-copy">
+                  <strong>{option.label}</strong>
+                  <small>{option.description}</small>
+                </span>
+                <span className="signup-role-card-check" aria-hidden="true">
+                  <Icon name="checkCircle" size={17} />
+                </span>
+              </label>
+            ))}
+          </div>
         </div>
 
-        <label>
-          {t('auth.signup.fullName')}
-          <input value={fullName} onChange={(e) => setFullName(e.target.value)} required />
-        </label>
-        <label>
-          {t('auth.signup.email')}
-          <input
-            type="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            required
-            autoComplete="email"
-          />
-        </label>
-        <label>
-          {t('auth.signup.password')}
-          <input
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            required
-            minLength={6}
-            autoComplete="new-password"
-          />
-        </label>
-        <label>
-          {t('auth.signup.preferredLanguage')}
-          <select
-            value={preferredLanguage}
-            onChange={(e) => {
-              // FINAL REMAINING FIXES pass (issue #4): selecting a language
-              // here used to only set local state carried along to the
-              // signup payload (saved as the account's future preference) —
-              // it never told i18next to actually switch the UI, so a
-              // Telugu/Hindi speaker filling in this form kept seeing
-              // English until AFTER their account existed. Calling
-              // i18n.changeLanguage() here is the same call
-              // components/LanguageSwitcher.tsx makes elsewhere in the app,
-              // so this is a re-render (react-i18next re-runs every t()),
-              // never a remount -- every field already typed above, and any
-              // uploaded document further down this flow, is untouched.
-              const next = e.target.value
-              setPreferredLanguage(next)
-              void i18n.changeLanguage(next)
-            }}
-          >
-            <option value="en">English</option>
-            <option value="te">తెలుగు (Telugu)</option>
-            <option value="hi">हिन्दी (Hindi)</option>
-          </select>
-        </label>
-        <label>
-          {t('auth.signup.phoneNumber')}
-          <input
-            type="tel"
-            value={phoneNumber}
-            onChange={(e) => setPhoneNumber(e.target.value)}
-            placeholder={role === 'FARMER' ? t('auth.signup.phonePlaceholderFarmer') : t('auth.signup.phonePlaceholderOther')}
-            autoComplete="tel"
-            required
-          />
-        </label>
+        <div className="signup-form-section signup-account-section">
+          <div className="signup-section-heading">
+            <span className="signup-section-kicker">02</span>
+            <div>
+              <h2>{t('auth.signup.accountHeading')}</h2>
+              <p>{t('auth.signup.accountHint')}</p>
+            </div>
+          </div>
+          <div className="signup-field-grid">
+            <label>
+              {t('auth.signup.fullName')}
+              <input value={fullName} onChange={(e) => setFullName(e.target.value)} required />
+            </label>
+            <label>
+              {t('auth.signup.email')}
+              <input
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                required
+                autoComplete="email"
+              />
+            </label>
+            <label>
+              {t('auth.signup.password')}
+              <input
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                required
+                minLength={6}
+                autoComplete="new-password"
+              />
+            </label>
+            <label>
+              {t('auth.signup.phoneNumber')}
+              <input
+                type="tel"
+                value={phoneNumber}
+                onChange={(e) => setPhoneNumber(e.target.value)}
+                placeholder={role === 'FARMER' ? t('auth.signup.phonePlaceholderFarmer') : t('auth.signup.phonePlaceholderOther')}
+                autoComplete="tel"
+                required
+              />
+            </label>
+            <label>
+              {t('auth.signup.preferredLanguage')}
+              <select
+                value={preferredLanguage}
+                onChange={(e) => {
+                  const next = e.target.value
+                  setPreferredLanguage(next)
+                  void i18n.changeLanguage(next)
+                }}
+              >
+                <option value="en">English</option>
+                <option value="te">తెలుగు (Telugu)</option>
+                <option value="hi">हिन्दी (Hindi)</option>
+              </select>
+            </label>
+          </div>
+        </div>
 
-        <h2 className="section-heading" style={{ fontSize: '0.95rem' }}>
-          {t('auth.signup.addressHeading')}
-        </h2>
-        <p className="section-hint">{t('auth.signup.addressHint')}</p>
-        <AddressFields
-          value={address}
-          onChange={setAddress}
-          // An official's jurisdiction is a district; there is no point on
-          // the ground to pin, and asking for one would imply a precision
-          // their role does not have.
-          hidePicker={role === 'OFFICIAL'}
-          // For a vet or para-vet this pin is their CLINIC/BASE — where they
-          // travel from — which is a different thing from the villages they
-          // serve. For a farmer it is their farm.
-          pickerLabel={
-            role === 'VETERINARIAN' || role === 'PARA_VET'
-              ? t('locationPicker.clinicLabel')
-              : undefined
-          }
-          pickerHint={
-            role === 'VETERINARIAN' || role === 'PARA_VET'
-              ? t('locationPicker.clinicHint')
-              : undefined
-          }
-        />
+        <div className="signup-form-section signup-address-section">
+          <div className="signup-section-heading">
+            <span className="signup-section-kicker">03</span>
+            <div>
+              <h2>{t('auth.signup.addressHeading')}</h2>
+              <p>{t('auth.signup.addressHint')}</p>
+            </div>
+          </div>
+          <AddressFields
+            value={address}
+            onChange={setAddress}
+            hidePicker={role === 'OFFICIAL'}
+            pickerLabel={
+              role === 'VETERINARIAN' || role === 'PARA_VET'
+                ? t('locationPicker.clinicLabel')
+                : undefined
+            }
+            pickerHint={
+              role === 'VETERINARIAN' || role === 'PARA_VET'
+                ? t('locationPicker.clinicHint')
+                : undefined
+            }
+          />
+        </div>
 
-        <RoleCoverageFields role={role} value={coverage} onChange={setCoverage} state={address.state} />
+        <div className="signup-form-section signup-coverage-section">
+          <RoleCoverageFields role={role} value={coverage} onChange={setCoverage} state={address.state} />
+        </div>
 
         {error && <Alert variant="error">{error}</Alert>}
         <button type="submit" disabled={submitting}>

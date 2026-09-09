@@ -33,7 +33,7 @@ export default function AccountStatusPage() {
   const isRejected = profile.verification_status === 'REJECTED'
 
   return (
-    <div className="page page-narrow">
+    <div className="page page-narrow account-status-page">
       <Card>
         <h1>{isRejected ? t('auth.accountStatus.rejectedHeading') : t('auth.accountStatus.pendingHeading')}</h1>
         {isRejected ? (

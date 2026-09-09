@@ -17,7 +17,8 @@
     "escalations": "Escalated cases",
     "trends": "Trends",
     "paraVetCases": "Field cases",
-    "geospatialRisk": "Risk areas"
+    "geospatialRisk": "Risk areas",
+    "adminApplications": "Professional review"
   },
   "dashboard": {
     "welcome": "Welcome, {{name}}",
@@ -765,6 +766,8 @@
     "reviewAlerts": "Review active alerts"
   },
   "auth": {
+    "brandTagline": "Early warning and decision support for healthier herds.",
+    "brandNote": "Trusted signals for farmers, field teams, and public-health officials.",
     "login": {
       "title": "Log in",
       "subtitle": "Welcome back — check on your animals and herds.",
@@ -779,6 +782,10 @@
     "signup": {
       "title": "Create an account",
       "subtitle": "Choose your role to get started.",
+      "roleHeading": "Choose your workspace",
+      "roleHint": "Your role shapes the tools and information you see.",
+      "accountHeading": "Your account",
+      "accountHint": "Use details you can access for updates and follow-up.",
       "roleFarmerLabel": "Farmer",
       "roleFarmerDescription": "Report animal health issues and track your herd.",
       "roleVetLabel": "Veterinarian",
@@ -930,6 +937,9 @@
     "villageHintWithList": "Pick from the {{count}} places found, or type your own if it is not listed."
   },
   "locationPicker": {
+    "mapTitle": "Location pinpoint",
+    "adjustPin": "Drag to adjust",
+    "tapToPin": "Tap to place",
     "label": "Pin the exact location",
     "hint": "Tap the map to place a marker, then drag it to fine-tune. This is more accurate than an address alone.",
     "pinned": "Pinned at {{lat}}, {{lon}}",

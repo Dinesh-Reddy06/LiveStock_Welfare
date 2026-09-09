@@ -31,7 +31,7 @@ export default function FarmerDashboard() {
     reports.data?.filter((r) => OPEN_CASE_STATUSES.includes(r.status)).length ?? null
 
   return (
-    <div className="page">
+    <div className="page farmer-dashboard-page">
       <div>
         <h1>{t('dashboard.welcome', { name: profile?.full_name ?? '' })}</h1>
         <p className="page-header-description">{t('dashboard.subheading')}</p>

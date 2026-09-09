@@ -49,7 +49,7 @@ export default function ReportResult() {
   // shortened version of the real result below.
   if (queued) {
     return (
-      <div className="page page-narrow">
+      <div className="page page-narrow report-result-page">
         <div className="severity-card severity-low">
           <div className="severity-card-top">
             <span className="severity-card-icon">
@@ -117,7 +117,7 @@ export default function ReportResult() {
   }
 
   return (
-    <div className="page page-narrow">
+    <div className="page page-narrow report-result-page">
       <div className={`severity-card severity-${level.toLowerCase()}`}>
         <div className="severity-card-top">
           <span className="severity-card-icon">

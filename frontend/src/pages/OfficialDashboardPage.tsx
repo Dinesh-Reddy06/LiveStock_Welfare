@@ -49,7 +49,7 @@ export default function OfficialDashboardPage() {
   }
 
   return (
-    <div className="page">
+    <div className="page surveillance-dashboard-page">
       <PageHeader title={t('officialDashboard.heading')} description={t('officialDashboard.description')}>
         <button type="button" className="button-secondary" onClick={() => void handleRefreshAlerts()} disabled={refreshing}>
           <Icon name="refresh" size={15} />
