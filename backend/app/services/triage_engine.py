@@ -54,6 +54,24 @@ MIN_GROUP_SIZE_FOR_PROPORTION = 3
 # it can lift LOW to MEDIUM but never manufactures HIGH on its own.
 PERSISTENT_SYMPTOM_DAYS = 7
 
+# --- Symptom severity bands -------------------------------------------------
+# Cutoffs on the `symptoms.severity_weight` scale (1-10). Named, because what
+# each band is ALLOWED to conclude on its own differs, and that distinction is
+# the whole point:
+#
+#   CRITICAL (8+)  PARALYSIS(10), DIFFICULTY_BREATHING(9), ABNORMAL_BEHAVIOR(8)
+#                  — genuinely an emergency in a single animal. Reaches URGENT
+#                  alone.
+#   SERIOUS  (7)   BLOATING(7), EXCESSIVE_SALIVATION(7) — worth a vet's
+#                  attention, but ONE such sign in ONE animal is a single
+#                  worrying observation, not a serious case. Reaches MEDIUM
+#                  alone, and HIGH only with corroboration (see below).
+#   MODERATE (4+)  FEVER(4) through DIARRHEA/VOMITING/SKIN_LESIONS(6).
+#                  MEDIUM.
+CRITICAL_SYMPTOM_SEVERITY = 8
+SERIOUS_SYMPTOM_SEVERITY = 7
+MODERATE_SYMPTOM_SEVERITY = 4
+
 
 @dataclass
 class SymptomInput:
@@ -101,6 +119,54 @@ def _bump(current: str, candidate: str) -> str:
 def _escalate_one_step(level: str) -> str:
     idx = _LEVEL_ORDER.index(level)
     return _LEVEL_ORDER[min(idx + 1, len(_LEVEL_ORDER) - 1)]
+
+
+def _corroborating_signal(
+    data: "TriageInput", affected_proportion: Optional[float], group_size: Optional[int]
+) -> Optional[str]:
+    """A SECOND, independent indication of trouble within this same report,
+    or None when the report contains only one.
+
+    WHY THIS EXISTS
+    ---------------
+    A serious symptom (severity 7) used to reach HIGH on its own, so one sheep
+    with excessive salivation and nothing else — no deaths, no other animals,
+    no other sign, no worsening — was classified HIGH. HIGH drives the
+    prominent "Veterinary attention is recommended" banner, and its own
+    farmer-facing explanation reads "involves multiple animals, a serious
+    symptom, or another pattern this system treats seriously". A single
+    observation in a single animal is none of those things, and calling it a
+    pattern is a claim the report does not support.
+
+    So a serious sign now needs something to corroborate it before this engine
+    will call the case serious. Each item below is a real, independent fact
+    from the SAME report — never another farmer's report and never anything
+    from the community engine, which this engine must not read (see the module
+    docstring). Returns the first signal found, phrased for the farmer, so the
+    resulting level can say exactly what corroborated it.
+    """
+    if data.death_count > 0:
+        return "an animal has died"
+    if data.affected_count >= 2:
+        return f"{data.affected_count} animals are affected rather than one"
+    if len(data.symptoms) >= 2:
+        return f"{len(data.symptoms)} separate symptoms were reported together"
+    if data.condition_trend == "WORSENING":
+        return "the condition is reported as worsening"
+    if (
+        data.symptom_duration_days is not None
+        and data.symptom_duration_days >= PERSISTENT_SYMPTOM_DAYS
+        and data.condition_trend != "IMPROVING"
+    ):
+        return f"symptoms have persisted for about {data.symptom_duration_days} days"
+    if (
+        affected_proportion is not None
+        and group_size is not None
+        and group_size >= MIN_GROUP_SIZE_FOR_PROPORTION
+        and affected_proportion >= NOTABLE_PROPORTION_AFFECTED
+    ):
+        return f"a notable share of the group is affected ({affected_proportion:.0%})"
+    return None
 
 
 def evaluate_triage(data: TriageInput) -> TriageOutcome:
@@ -154,30 +220,49 @@ def evaluate_triage(data: TriageInput) -> TriageOutcome:
 
     # Rule 4: symptom severity, from the standardized symptoms reference table.
     #
-    # POST-TEST BUG REPORT fix (issue #3): the real `symptoms` reference data
-    # has severity_weight values like DIARRHEA=6, VOMITING=6, SKIN_LESIONS=6,
-    # LAMENESS=5, SWELLING=5, COUGHING=5 -- eight of the seventeen configured
-    # symptoms (roughly half) sat at or above the old ">= 5 => HIGH" cutoff,
-    # so a single, ordinary report of one common symptom in one animal (e.g.
-    # one diarrhea case, no deaths, no other symptoms) was classified HIGH on
-    # its own. That contradicts this engine's own guidance text (HIGH means
-    # "multiple animals or serious symptoms"), and it's what fed the
-    # farmer-facing "pattern"/urgent messaging and the Official dashboard's
-    # High/Urgent count for a single mild case. Genuinely severe symptoms
-    # (PARALYSIS=10, DIFFICULTY_BREATHING=9, ABNORMAL_BEHAVIOR=8) still reach
-    # URGENT on their own -- that threshold is unchanged. The HIGH/MEDIUM
-    # cutoffs are raised so a single moderate symptom (5-6) lands at MEDIUM
-    # ("monitor closely / consider contacting a vet"), matching that
-    # guidance's own wording -- it can still reach HIGH via Rule 5 below
-    # (several symptoms together) or in combination with affected_count/
-    # mortality, which is the intended "compounding" behavior.
-    if max_severity >= 8:
+    # HISTORY, because this rule has been wrong twice in the same way. It
+    # originally read ">= 5 => HIGH", and since eight of the seventeen
+    # configured symptoms sit at 5 or 6 (DIARRHEA, VOMITING, SKIN_LESIONS,
+    # LAMENESS, SWELLING, COUGHING...), one ordinary symptom in one animal
+    # came out HIGH. Raising the cutoff to 7 fixed those eight and left the
+    # same defect one rung up: BLOATING(7) or EXCESSIVE_SALIVATION(7) alone
+    # still produced HIGH for a single animal with no other indication -- one
+    # sheep with excessive salivation, no deaths, no other sign, trend
+    # unknown, reported as HIGH with the prominent "Veterinary attention is
+    # recommended" banner and an explanation claiming a "pattern".
+    #
+    # The mistake both times was mapping ONE SYMPTOM'S concern weight directly
+    # onto a whole-report urgency. severity_weight says how worrying a sign is
+    # to see; it does not say how serious this case is. So the SERIOUS band no
+    # longer decides HIGH by itself: it lands at MEDIUM ("monitor closely /
+    # consider contacting a vet", which is exactly what one worrying sign in
+    # one animal warrants) and reaches HIGH only when something else in the
+    # same report corroborates it.
+    #
+    # Deliberately NOT changed: the CRITICAL band still reaches URGENT alone.
+    # Paralysis or difficulty breathing in a single animal is an emergency on
+    # its own and must stay one.
+    if max_severity >= CRITICAL_SYMPTOM_SEVERITY:
         level = _bump(level, URGENT)
         reasons.append("At least one reported symptom is marked as very high severity.")
-    elif max_severity >= 7:
-        level = _bump(level, HIGH)
-        reasons.append("At least one reported symptom is marked as high severity.")
-    elif max_severity >= 4:
+    elif max_severity >= SERIOUS_SYMPTOM_SEVERITY:
+        # MEDIUM regardless — a serious sign is never dismissed.
+        level = _bump(level, MEDIUM)
+        corroboration = _corroborating_signal(data, affected_proportion, group_size)
+        if corroboration:
+            level = _bump(level, HIGH)
+            reasons.append(
+                "At least one reported symptom is marked as high severity, and "
+                f"{corroboration}."
+            )
+        else:
+            reasons.append(
+                "One reported symptom is marked as high severity. It is the only "
+                "indication in this report — one animal, no deaths and no other "
+                "symptoms — so this is flagged for close monitoring rather than "
+                "as a serious case."
+            )
+    elif max_severity >= MODERATE_SYMPTOM_SEVERITY:
         level = _bump(level, MEDIUM)
         reasons.append("Reported symptoms include moderate-severity signs.")
 
@@ -234,6 +319,23 @@ def evaluate_triage(data: TriageInput) -> TriageOutcome:
     # risk_score: a simple 0-100 explainable composite, independent of (but
     # consistent with) the categorical triage_level — useful later for
     # sorting/prioritizing a vet's case list.
+    #
+    # The proportion term uses the SAME minimum-group guard as Rule 6, and it
+    # did not before — which was its own bug, in the same family as the one
+    # above. A report linked to one animal has a group size of 1, so its
+    # proportion is trivially 1.0 (100% of the group!) and it collected the
+    # full 15-point bonus. The consequence was backwards: one sick animal
+    # scored 15 points HIGHER than one sick animal out of a herd of 500, which
+    # is the less worrying situation of the two. A denominator of 1 or 2
+    # carries no information and now contributes nothing, exactly as Rule 6
+    # already decided for the level.
+    proportion_points = (
+        (affected_proportion or 0.0) * 15
+        if affected_proportion is not None
+        and group_size is not None
+        and group_size >= MIN_GROUP_SIZE_FOR_PROPORTION
+        else 0.0
+    )
     risk_score = min(
         100.0,
         round(
@@ -241,10 +343,7 @@ def evaluate_triage(data: TriageInput) -> TriageOutcome:
             + min(data.affected_count, 20) * 1.5
             + max_severity * 4
             + (10 if data.condition_trend == "WORSENING" else 0)
-            # Proportion contributes only when a real denominator exists, so
-            # a report without a linked animal/herd scores exactly as it did
-            # before this rule was added.
-            + ((affected_proportion or 0.0) * 15 if group_size else 0.0),
+            + proportion_points,
             1,
         ),
     )

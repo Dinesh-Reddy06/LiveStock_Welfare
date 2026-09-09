@@ -383,11 +383,34 @@ def build_report_detail(report_row: dict, viewer_role: str, viewer_user_id: str)
             herd = HerdOut(**herd_row.data)
 
     symptom_inputs = _fetch_symptom_inputs(report_row["id"])
+    # The stored level/score below are authoritative; this recompute exists
+    # only to regenerate the plain-language REASONS for display.
+    #
+    # It must therefore be given the SAME inputs the original evaluation had.
+    # It previously omitted `herd_size` and `symptom_duration_days`, so the
+    # reasons a farmer or vet read were derived from a different, smaller
+    # input than the level shown beside them — a report that reached HIGH
+    # because most of a herd was affected displayed that level with the
+    # proportion reason silently missing from the explanation. The animal and
+    # herd rows are already loaded above, so the denominator costs nothing.
+    if herd is not None:
+        group_size = herd.total_count
+    elif animal is not None or report_row.get("animal_id"):
+        group_size = 1
+    else:
+        group_size = None
+
+    started_at = report_row.get("symptoms_started_at")
+    if isinstance(started_at, str):
+        started_at = surveillance_engine.parse_timestamp(started_at)
+
     triage_input = TriageInput(
         affected_count=report_row["affected_count"],
         death_count=report_row["death_count"],
         symptoms=symptom_inputs,
         condition_trend=report_row.get("condition_trend"),
+        herd_size=group_size,
+        symptom_duration_days=_symptom_duration_days(started_at),
     )
     recomputed = evaluate_triage(triage_input)
     triage = TriageResult(

@@ -248,7 +248,7 @@
         ]
       },
       "HIGH": {
-        "whatItMeans": "This report involves multiple animals, a serious symptom, or another pattern this system treats seriously. Professional review is recommended rather than optional.",
+        "whatItMeans": "Something in this report goes beyond a single mild case — several animals affected, a death, a serious symptom alongside another warning sign, or a condition that is getting worse. Professional review is recommended rather than optional.",
         "whatToDoNow": [
           "Contact a veterinary professional about this case.",
           "Isolate affected animals from the rest of the herd where practical.",
@@ -261,7 +261,7 @@
         ]
       },
       "URGENT": {
-        "whatItMeans": "This report matches a pattern this system treats as needing prompt attention — such as a high mortality rate or a very severe symptom.",
+        "whatItMeans": "This report contains something this system treats as needing prompt attention — such as a high mortality rate or a very severe symptom.",
         "whatToDoNow": [
           "Contact a veterinary professional as soon as possible.",
           "Isolate affected animals from the rest of the herd if practical.",
