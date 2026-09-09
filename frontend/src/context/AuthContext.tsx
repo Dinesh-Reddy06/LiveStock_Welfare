@@ -13,7 +13,7 @@ import {
 
 import { apiClient, ApiError, setAccessToken } from '../api/apiClient'
 import { supabaseAuth } from '../api/supabaseAuth'
-import type { Address, Profile, ProfileUpdateInput, Role } from '../types'
+import type { Address, Profile, ProfileUpdateInput, Role, ServiceVillage } from '../types'
 
 interface SignupInput {
   email: string
@@ -33,7 +33,10 @@ interface SignupInput {
   // designation) only — undefined/omitted for FARMER. Never editable again
   // afterward (see MyProfilePage, which only ever displays these).
   primaryDistrict?: string
-  serviceAreas?: string[]
+  // Structured service areas: each village carries the gazetteer id that
+  // case eligibility is matched on. Replaced a flat string[] of typed names,
+  // which could not tell two same-named villages apart.
+  serviceVillages?: ServiceVillage[]
   department?: string
   designation?: string
   // PHASE 2 (2026), item 2: required alongside the above for
@@ -212,7 +215,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       address: input.address,
       phone_number: input.phoneNumber,
       primary_district: input.primaryDistrict,
-      service_areas: input.serviceAreas ?? [],
+      service_area_villages: input.serviceVillages ?? [],
       department: input.department,
       designation: input.designation,
       professional_id_number: input.professionalIdNumber,

@@ -106,6 +106,13 @@ class VetCaseListItem(BaseModel):
     assigned_to_me: bool
     location: LocationOut
     created_at: datetime
+    # How far the case is from the professional's own pinned base, in
+    # kilometres. `None` means genuinely unknown — one of the two points has
+    # no coordinate — and is never substituted with a large number, because
+    # "we don't know" and "it's far" are different claims and only one of
+    # them is true. Used to order candidates within an equal priority tier;
+    # eligibility is decided by service area, never by distance.
+    distance_km: Optional[float] = None
 
 
 class ReporterContact(BaseModel):

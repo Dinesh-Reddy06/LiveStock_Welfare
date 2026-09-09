@@ -44,13 +44,46 @@ export interface ApplicationSummary {
 }
 
 // ---------------------------------------------------------------------------
-// FINAL BUG-FIX + REQUIREMENTS CORRECTION PASS (2026): a plain free-text
-// address the caller types in for themselves or for the record they're
-// creating — village/block/district/state, never a value selected from a
-// dropdown of every other user's saved locations (see backend
-// app/models/reference.py's AddressInput docstring). `block` is written as
-// `string | null` to match how a saved LocationOption reads it back, but an
-// empty/omitted block is sent as `undefined` on the way up.
+/**
+ * One settlement from the OpenStreetMap-sourced gazetteer.
+ *
+ * `id` is what case assignment compares — a case's village against a
+ * professional's service areas, as IDs. It is null for a suggestion that came
+ * from names already on file (the fallback used when the gazetteer cannot be
+ * reached), so callers must handle a null id rather than assume one.
+ *
+ * `latitude`/`longitude` are the settlement's published centre, used to open
+ * the location picker in the right place. They are not anybody's farm.
+ */
+export interface Village {
+  id: string | null
+  name: string
+  state: string
+  district: string
+  latitude: number | null
+  longitude: number | null
+  place_type: string | null
+}
+
+/**
+ * One village a Veterinarian/Para-Vet declares they will cover.
+ *
+ * `village_id` is the identity the backend matches a case against; `name` is
+ * for display, and is the only thing available for a village the gazetteer
+ * does not list (id `null`, matched by name — the weaker path, kept so a
+ * professional in a hamlet OpenStreetMap has never mapped can still
+ * register).
+ */
+export interface ServiceVillage {
+  name: string
+  village_id: string | null
+}
+
+// An address the caller enters for themselves or for the record they are
+// creating — never a value picked from a dropdown of other users' saved
+// locations (see backend app/models/reference.py's AddressInput docstring).
+// The village may now be chosen from the gazetteer, which is reference data
+// about places and not a directory of anybody's address.
 export interface Address {
   village: string
   /** Locality/area within the village or city. Optional, but it is what
@@ -64,6 +97,15 @@ export interface Address {
   /** Six-digit Indian PIN code. Optional, and the single most useful field
    *  for resolving an address to the right point on the map. */
   pincode?: string | null
+  /** Gazetteer link for the chosen village. This — not the village text — is
+   *  what case assignment matches on. Null when the village was typed by
+   *  hand or is not in the gazetteer. */
+  village_id?: string | null
+  /** The user's own dropped pin. Personal to this record (a farm, a clinic,
+   *  an incident site), never written to the shared village row. Both or
+   *  neither: half a coordinate is not a position. */
+  latitude?: number | null
+  longitude?: number | null
 }
 
 export interface Profile {
@@ -92,6 +134,14 @@ export interface Profile {
   department: string | null
   designation: string | null
   professional_id_number: string | null
+  /** This person's own pinned position — a farmer's farm, a vet or
+   *  para-vet's clinic/base. Distinct from `address`, whose `locations` row
+   *  is shared by everyone in the village and so can never hold one
+   *  person's pin. Null when they never pinned; never back-filled with a
+   *  centroid, because "roughly the village" is a different claim. */
+  latitude: number | null
+  longitude: number | null
+  coordinate_precision: string | null
   // PHASE 2 (2026), items 4/5: see VerificationStatus. Always "ACTIVE" for
   // FARMER/ADMIN.
   verification_status: VerificationStatus
@@ -124,6 +174,10 @@ export interface LocationOption {
   district: string
   state: string
   pincode?: string | null
+  /** Gazetteer identity of the village, resolved server-side when the row
+   *  was created. Optional because rows predating the gazetteer have none —
+   *  those fall back to name matching. */
+  village_id?: string | null
 }
 
 export type AnimalType = 'CATTLE' | 'BUFFALO' | 'GOAT' | 'SHEEP' | 'POULTRY' | 'OTHER'
@@ -255,6 +309,12 @@ export interface VetCaseListItem {
   assigned_to_me: boolean
   location: LocationOption
   created_at: string
+  /** Kilometres from this professional's own pinned base to the case.
+   *  `null` means unknown — one of the two points has no coordinate — and
+   *  is shown as nothing at all rather than as a large number, because
+   *  "unknown" and "far" are different things. Orders cases that already
+   *  tie on priority and severity; it never decides who is eligible. */
+  distance_km?: number | null
 }
 
 export interface HealthReportDetail {

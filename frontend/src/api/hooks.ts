@@ -22,6 +22,7 @@ import type {
   Symptom,
   TrendsData,
   UnreadCount,
+  Village,
   VetCaseListItem,
   WeatherContext,
 } from '../types'
@@ -249,6 +250,30 @@ export function useAdminAreas() {
   })
 }
 
+
+/**
+ * Villages in one district, for the State -> District -> Village dropdown.
+ *
+ * Only fires once both a state and a district are chosen — a village list is
+ * meaningless without them, and the endpoint requires both. Reference data
+ * about places, so it is cached as long as the admin areas are; it does not
+ * change while someone fills in a form.
+ */
+export function useVillages(state: string | undefined, district: string | undefined) {
+  const enabled = Boolean(state && district)
+  return useQuery({
+    queryKey: qk.reference.villages(state ?? '', district ?? ''),
+    queryFn: () =>
+      apiClient.get<Village[]>(
+        `/reference/villages?state=${encodeURIComponent(state ?? '')}&district=${encodeURIComponent(district ?? '')}`,
+      ),
+    enabled,
+    staleTime: REFERENCE_STALE_TIME_MS,
+    // A district with no mapped settlements is a real answer, not a failure
+    // to retry at.
+    retry: false,
+  })
+}
 
 export function useSymptoms() {
   return useQuery({

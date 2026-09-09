@@ -1,10 +1,10 @@
 from typing import List
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 
 from app.auth.dependencies import get_current_user
-from app.models.reference import AdminAreaOut, SymptomOut
-from app.services import reference_service
+from app.models.reference import AdminAreaOut, SymptomOut, VillageOut
+from app.services import reference_service, village_service
 
 router = APIRouter(prefix="/reference", tags=["reference"])
 
@@ -27,6 +27,33 @@ def get_admin_areas() -> List[AdminAreaOut]:
     this does not reintroduce the directory endpoints removed below.
     """
     return reference_service.list_admin_areas()
+
+
+@router.get("/villages", response_model=List[VillageOut])
+def get_villages(
+    state: str = Query(..., min_length=1, description="State/UT name"),
+    district: str = Query(..., min_length=1, description="District name within that state"),
+) -> List[VillageOut]:
+    """Settlements inside one district, for the State -> District -> Village
+    dropdown.
+
+    UNAUTHENTICATED for the same reason as /admin-areas: a farmer needs it
+    while registering, before an account exists.
+
+    AND — the important part — this is NOT the directory endpoint that was
+    removed below. It serves an OpenStreetMap gazetteer cached in `villages`:
+    public reference data about places, containing nothing anybody
+    registered. The removed endpoints exposed every USER'S OWN SAVED ADDRESS,
+    which is a completely different thing. The one narrow overlap is the
+    offline fallback inside village_service, which suggests village NAMES
+    already used in a district when Overpass is unreachable — place names
+    only, never an address, a profile, or a count of who lives where.
+
+    Requires BOTH state and district: a village list only means something
+    inside a district, and an unfiltered "every village in India" response
+    would be both enormous and the browsable directory shape to avoid.
+    """
+    return village_service.list_villages(state, district)
 
 
 # FINAL BUG-FIX + REQUIREMENTS CORRECTION PASS (2026): `GET /reference/locations`

@@ -18,7 +18,7 @@ the district is excluded (unless nobody covers that district, or this
 account never registered coverage at all -- the same "unscoped" fallback
 used everywhere else in this backend).
 """
-from typing import List
+from typing import List, Optional
 
 from app.core.supabase_client import get_supabase_admin
 from app.models.health_report import VetCaseListItem
@@ -47,7 +47,9 @@ def _locations_map(location_ids: List[str]) -> dict:
     return {row["id"]: LocationOut(**row) for row in rows}
 
 
-def _to_list_item(row: dict, reporter_names: dict, locations: dict) -> VetCaseListItem:
+def _to_list_item(
+    row: dict, reporter_names: dict, locations: dict, distance_km: Optional[float] = None
+) -> VetCaseListItem:
     return VetCaseListItem(
         id=row["id"],
         reporter_full_name=reporter_names.get(row["reporter_id"], "Unknown"),
@@ -63,6 +65,7 @@ def _to_list_item(row: dict, reporter_names: dict, locations: dict) -> VetCaseLi
         assigned_to_me=False,
         location=locations.get(row["location_id"]),
         created_at=row["created_at"],
+        distance_km=distance_km,
     )
 
 
@@ -79,6 +82,9 @@ def list_cases(para_vet_id: str) -> List[VetCaseListItem]:
 
     primary_district = geo_service.get_primary_district("PARA_VET", para_vet_id)
     service_villages = geo_service.get_service_area_villages(para_vet_id)
+    # Village IDs are what eligibility is actually decided on; the names
+    # above remain only for accounts registered before the gazetteer.
+    service_village_ids = geo_service.get_service_area_village_ids(para_vet_id)
     covered_districts = geo_service.districts_covered_by_any_vet()
 
     rows_with_priority = []
@@ -90,16 +96,33 @@ def list_cases(para_vet_id: str) -> List[VetCaseListItem]:
             covered_districts,
             loc.district if loc else None,
             loc.village if loc else None,
+            service_village_ids=service_village_ids,
+            case_village_id=getattr(loc, "village_id", None),
         )
         if priority is not None:
             rows_with_priority.append((row, priority))
 
+    # Same rule as the vet queue: eligibility was already settled by
+    # service-area id and district above; distance only orders cases that
+    # tied on tier and severity, and never removes one.
+    base_lat, base_lon = geo_service.get_base_coordinates(para_vet_id)
+
+    def _distance(row: dict) -> Optional[float]:
+        case_lat, case_lon = geo_service.case_coordinates(row, locations.get(row["location_id"]))
+        return geo_service.haversine_km(base_lat, base_lon, case_lat, case_lon)
+
     reporter_names = _reporter_names([row["reporter_id"] for row, _ in rows_with_priority])
     items_with_priority = [
-        (_to_list_item(row, reporter_names, locations), priority) for row, priority in rows_with_priority
+        (_to_list_item(row, reporter_names, locations, _distance(row)), priority)
+        for row, priority in rows_with_priority
     ]
     items_with_priority.sort(
-        key=lambda pair: (-pair[1], -_SEVERITY_RANK.get(pair[0].triage_level, 0), pair[0].created_at)
+        key=lambda pair: (
+            -pair[1],
+            -_SEVERITY_RANK.get(pair[0].triage_level, 0),
+            geo_service.distance_sort_key(pair[0].distance_km),
+            pair[0].created_at,
+        )
     )
     return [item for item, _ in items_with_priority]
 

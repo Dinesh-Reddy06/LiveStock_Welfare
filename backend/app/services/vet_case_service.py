@@ -30,7 +30,7 @@ surveillance_engine.run_detection's call from submit_health_report; a
 notification-write failure must never break claiming/updating a case).
 """
 import logging
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 from app.core.supabase_client import get_supabase_admin
 from app.models.health_report import CaseStatusUpdate, HealthReportDetail, VetCaseListItem
@@ -68,7 +68,13 @@ def _locations_map(location_ids: List[str]) -> Dict[str, LocationOut]:
     return {row["id"]: LocationOut(**row) for row in rows}
 
 
-def _to_list_item(row: dict, vet_id: str, reporter_names: Dict[str, str], locations: Dict[str, LocationOut]) -> VetCaseListItem:
+def _to_list_item(
+    row: dict,
+    vet_id: str,
+    reporter_names: Dict[str, str],
+    locations: Dict[str, LocationOut],
+    distance_km: Optional[float] = None,
+) -> VetCaseListItem:
     return VetCaseListItem(
         id=row["id"],
         reporter_full_name=reporter_names.get(row["reporter_id"], "Unknown"),
@@ -81,6 +87,7 @@ def _to_list_item(row: dict, vet_id: str, reporter_names: Dict[str, str], locati
         assigned_to_me=row.get("assigned_vet_id") == vet_id,
         location=locations.get(row["location_id"]),
         created_at=row["created_at"],
+        distance_km=distance_km,
     )
 
 
@@ -116,6 +123,9 @@ def list_cases(vet_id: str) -> List[VetCaseListItem]:
 
     primary_district = geo_service.get_primary_district("VETERINARIAN", vet_id)
     service_villages = geo_service.get_service_area_villages(vet_id)
+    # Village IDs are what eligibility is actually decided on; the names
+    # above remain only for accounts registered before the gazetteer.
+    service_village_ids = geo_service.get_service_area_village_ids(vet_id)
     covered_districts = geo_service.districts_covered_by_any_vet()
 
     def _priority(row: dict) -> "int | None":
@@ -126,6 +136,8 @@ def list_cases(vet_id: str) -> List[VetCaseListItem]:
             covered_districts,
             loc.district if loc else None,
             loc.village if loc else None,
+            service_village_ids=service_village_ids,
+            case_village_id=getattr(loc, "village_id", None),
         )
 
     rows_with_priority = [(row, p) for row in unclaimed_rows if (p := _priority(row)) is not None]
@@ -134,12 +146,28 @@ def list_cases(vet_id: str) -> List[VetCaseListItem]:
     # them a priority purely for sort placement (never excluded).
     rows_with_priority += [(row, _priority(row) or 1) for row in mine_rows]
 
+    # Distance RANKS, it never filters. Eligibility above was settled purely
+    # by service-area id and district; this only orders cases that already
+    # tied on tier and severity, and a vet who has not pinned a base simply
+    # gets the previous ordering.
+    base_lat, base_lon = geo_service.get_base_coordinates(vet_id)
+
+    def _distance(row: dict) -> "float | None":
+        case_lat, case_lon = geo_service.case_coordinates(row, locations.get(row["location_id"]))
+        return geo_service.haversine_km(base_lat, base_lon, case_lat, case_lon)
+
     reporter_names = _reporter_names([row["reporter_id"] for row, _ in rows_with_priority])
     items_with_priority = [
-        (_to_list_item(row, vet_id, reporter_names, locations), priority) for row, priority in rows_with_priority
+        (_to_list_item(row, vet_id, reporter_names, locations, _distance(row)), priority)
+        for row, priority in rows_with_priority
     ]
     items_with_priority.sort(
-        key=lambda pair: (-pair[1], -_SEVERITY_RANK.get(pair[0].triage_level, 0), pair[0].created_at)
+        key=lambda pair: (
+            -pair[1],
+            -_SEVERITY_RANK.get(pair[0].triage_level, 0),
+            geo_service.distance_sort_key(pair[0].distance_km),
+            pair[0].created_at,
+        )
     )
     return [item for item, _ in items_with_priority]
 

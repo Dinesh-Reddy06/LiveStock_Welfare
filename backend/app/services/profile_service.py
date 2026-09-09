@@ -84,6 +84,12 @@ def row_to_profile(row: dict) -> Profile:
         department=row.get("department"),
         designation=row.get("designation"),
         professional_id_number=row.get("professional_id_number"),
+        # The person's own pin (farm / clinic base). Read defensively: these
+        # columns were added in the structured-geography migration, so a
+        # cached or older row shape must not break profile reads.
+        latitude=row.get("latitude"),
+        longitude=row.get("longitude"),
+        coordinate_precision=row.get("coordinate_precision"),
         verification_status=row.get("verification_status") or "ACTIVE",
         rejection_reason=row.get("rejection_reason"),
         email=row.get("email"),
@@ -131,6 +137,16 @@ def create_profile(user_id: str, payload: ProfileCreate, email: Optional[str] = 
         "role": payload.role,
         "preferred_language": payload.preferred_language,
         "location_id": location_id,
+        # WHERE THIS PERSON IS: a farmer's farm, or a vet/para-vet's clinic
+        # or base. Deliberately on the profile and not on the `locations` row
+        # above, which is shared by everyone in the village — writing a
+        # personal pin there would mean the next farmer to register
+        # overwrote it. USER_PINNED outranks every geocoded tier: a human who
+        # dropped a marker on their own farm knows better than any geocoder,
+        # and the resolution ladder must never overwrite one.
+        "latitude": payload.address.latitude,
+        "longitude": payload.address.longitude,
+        "coordinate_precision": "USER_PINNED" if payload.address.latitude is not None else None,
         "phone_number": payload.phone_number,
         "department": payload.department,
         "designation": payload.designation,
@@ -153,7 +169,13 @@ def create_profile(user_id: str, payload: ProfileCreate, email: Optional[str] = 
     # update_profile below any more: a registered service area/jurisdiction
     # is never editable after signup ("prototype location rule").
     if payload.role in ("VETERINARIAN", "PARA_VET"):
-        geo_service.register_vet_coverage(user_id, payload.primary_district, payload.service_areas)
+        # Structured entries (name + gazetteer id) rather than bare names:
+        # the id is what case eligibility is matched on. ProfileCreate's
+        # validator has already reconciled the two input shapes into this
+        # one list, so there is no branch to make here.
+        geo_service.register_vet_coverage(
+            user_id, payload.primary_district, payload.service_area_villages
+        )
     elif payload.role == "OFFICIAL":
         geo_service.register_official_jurisdiction(user_id, payload.primary_district)
 

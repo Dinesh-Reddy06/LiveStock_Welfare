@@ -130,7 +130,11 @@ export default function AnimalFormPage() {
             <h2 className="section-heading" style={{ fontSize: '0.95rem' }}>
               {t('animalForm.location')}
             </h2>
-            <AddressFields value={address} onChange={setAddress} />
+            {/* No pin here on purpose: an animal/herd record stores an
+                address, not a coordinate, so a marker dropped here would be
+                collected and then thrown away. The farm's own pin lives on
+                the farmer's profile, and an incident's pin on the report. */}
+            <AddressFields value={address} onChange={setAddress} hidePicker />
 
             <div className="form-row">
               <label>

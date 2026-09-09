@@ -675,6 +675,10 @@ button:disabled {
 }
 
 .form-label-text {
+  /* Block, because every use of this is a standalone caption above a
+     control that is not a native <label> — a map, a checkbox list, a radio
+     group. Inline would let the control ride up alongside the text. */
+  display: block;
   font-weight: 600;
   font-size: 0.88rem;
   color: var(--color-text);
@@ -3046,4 +3050,166 @@ button:disabled {
   font-size: 0.78rem;
   color: var(--text-muted, #5b6b60);
   font-weight: 400;
+}
+
+/* ---------------------------------------------------------------------------
+   LOCATION PICKER  (components/LocationPicker.tsx)
+   Where a person drops a pin on their own farm, clinic, or an incident site.
+
+   The height below is not cosmetic: Leaflet measures its container to decide
+   which tiles to fetch, and a container with no resolved height collapses to
+   zero and renders a blank strip with no error. Every rule that sets a height
+   here is load-bearing.
+   --------------------------------------------------------------------------- */
+.location-picker {
+  display: block;
+  margin-top: 0.35rem;
+}
+
+.location-picker-frame {
+  margin-top: 0.45rem;
+  border: 1px solid var(--color-border, #d6ded8);
+  border-radius: var(--radius-md, 10px);
+  overflow: hidden;
+  box-shadow: var(--shadow-sm, 0 1px 2px rgba(16, 32, 24, 0.06));
+}
+
+.location-picker-canvas {
+  /* Tall enough to recognise a road junction and a field boundary, short
+     enough that the rest of the form is still reachable on a phone. */
+  height: 320px;
+  width: 100%;
+  background: var(--color-surface-muted, #eef2ef);
+}
+
+.location-picker-canvas .leaflet-control-attribution {
+  font-size: 0.66rem;
+  background: rgba(255, 255, 255, 0.85);
+}
+
+.location-picker-status {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0.4rem 0 0;
+  font-size: 0.78rem;
+  color: var(--text-muted, #5b6b60);
+}
+
+.location-picker-status.is-set {
+  color: var(--color-success-text, #1f6d43);
+  font-weight: 500;
+}
+
+@media (max-width: 640px) {
+  .location-picker-canvas {
+    height: 260px;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   SERVICE-AREA VILLAGE PICKER  (components/RoleCoverageFields.tsx)
+   A Vet/Para-Vet ticks the villages they will travel to. Selected villages
+   appear as removable chips above the list so the current choice is readable
+   without scrolling the list back up.
+   --------------------------------------------------------------------------- */
+.service-area-picker {
+  display: block;
+  margin-top: 0.3rem;
+}
+
+.service-area-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin: 0.4rem 0;
+  padding: 0;
+  list-style: none;
+}
+
+.service-area-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.2rem 0.3rem 0.2rem 0.55rem;
+  border: 1px solid var(--color-border, #d6ded8);
+  border-radius: 999px;
+  background: var(--color-surface-muted, #eef2ef);
+  font-size: 0.8rem;
+}
+
+/* An id-less chip is a village typed by hand that the gazetteer does not
+   know. It still works, but it is matched by NAME rather than by identity,
+   so it is marked — a professional should be able to see which of their
+   service areas rest on the weaker comparison. */
+.service-area-chip.is-unmatched {
+  border-style: dashed;
+}
+
+.service-area-chip button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.15rem;
+  height: 1.15rem;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-muted, #5b6b60);
+  cursor: pointer;
+}
+
+.service-area-chip button:hover {
+  background: rgba(16, 32, 24, 0.08);
+  color: var(--color-text, #1d2b22);
+}
+
+.service-area-list {
+  max-height: 190px;
+  overflow-y: auto;
+  border: 1px solid var(--color-border, #d6ded8);
+  border-radius: var(--radius-md, 10px);
+  background: var(--color-surface, #fff);
+}
+
+.service-area-option {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0.4rem 0.6rem;
+  font-size: 0.86rem;
+  font-weight: 400;
+  cursor: pointer;
+}
+
+.service-area-option:hover {
+  background: var(--color-surface-muted, #eef2ef);
+}
+
+.service-area-option input {
+  width: auto;
+  margin: 0;
+}
+
+.service-area-option-type {
+  margin-left: auto;
+  font-size: 0.72rem;
+  color: var(--text-muted, #5b6b60);
+}
+
+.service-area-empty {
+  padding: 0.6rem;
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--text-muted, #5b6b60);
+}
+
+/* Travel distance on a case card. Muted on purpose: it ranks the queue, it
+   is not the reason to open a case. */
+.vet-case-card-distance {
+  margin-left: 0.35rem;
+  color: var(--text-muted, #5b6b60);
+  white-space: nowrap;
 }

@@ -97,7 +97,12 @@ export default function SignupPage() {
         preferredLanguage,
         phoneNumber: phoneNumber.trim(),
         primaryDistrict: coverage.primaryDistrict.trim() || undefined,
-        serviceAreas: coverage.serviceAreas.map((a) => a.trim()).filter(Boolean),
+        // Sent as {name, village_id} pairs: the id is what the backend
+        // matches a case's village against. A village typed by hand keeps
+        // a null id and falls back to name matching server-side.
+        serviceVillages: coverage.serviceVillages
+          .map((v) => ({ name: v.name.trim(), village_id: v.village_id }))
+          .filter((v) => v.name),
         department: coverage.department.trim() || undefined,
         designation: coverage.designation.trim() || undefined,
         professionalIdNumber: coverage.professionalIdNumber.trim() || undefined,
@@ -225,7 +230,27 @@ export default function SignupPage() {
           {t('auth.signup.addressHeading')}
         </h2>
         <p className="section-hint">{t('auth.signup.addressHint')}</p>
-        <AddressFields value={address} onChange={setAddress} />
+        <AddressFields
+          value={address}
+          onChange={setAddress}
+          // An official's jurisdiction is a district; there is no point on
+          // the ground to pin, and asking for one would imply a precision
+          // their role does not have.
+          hidePicker={role === 'OFFICIAL'}
+          // For a vet or para-vet this pin is their CLINIC/BASE — where they
+          // travel from — which is a different thing from the villages they
+          // serve. For a farmer it is their farm.
+          pickerLabel={
+            role === 'VETERINARIAN' || role === 'PARA_VET'
+              ? t('locationPicker.clinicLabel')
+              : undefined
+          }
+          pickerHint={
+            role === 'VETERINARIAN' || role === 'PARA_VET'
+              ? t('locationPicker.clinicHint')
+              : undefined
+          }
+        />
 
         <RoleCoverageFields role={role} value={coverage} onChange={setCoverage} state={address.state} />
 

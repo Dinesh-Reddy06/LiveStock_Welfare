@@ -43,6 +43,14 @@ function CaseCard({ item, claimingId, onClaim }: CaseCardProps) {
         </p>
         <p className="vet-case-card-meta">
           <Icon name="mapPin" size={13} /> {item.location.village}, {item.location.district}
+          {/* Shown only when both this professional's base and the case have
+              a real coordinate. An unknown distance renders as nothing —
+              never as a guess or a dash that reads like "far away". */}
+          {typeof item.distance_km === 'number' && (
+            <span className="vet-case-card-distance">
+              {t('vetDashboard.distanceAway', { km: item.distance_km.toFixed(1) })}
+            </span>
+          )}
         </p>
         <p className="vet-case-card-meta">
           <Icon name="calendar" size={13} /> {formatDate(item.created_at)}

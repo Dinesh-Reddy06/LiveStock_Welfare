@@ -175,6 +175,15 @@ def submit_health_report(
         "animal_id": payload.animal_id,
         "herd_id": payload.herd_id,
         "location_id": location_id,
+        # WHERE THIS INCIDENT WAS. Its own coordinate, because a farmer can
+        # report from somewhere other than their registered farm — and when
+        # they do, assignment must follow the CASE, not the reporter. Stored
+        # on the report rather than on the shared `locations` row for the
+        # same reason a profile's pin is: that row belongs to the village,
+        # not to this one incident.
+        "latitude": payload.address.latitude,
+        "longitude": payload.address.longitude,
+        "coordinate_precision": "USER_PINNED" if payload.address.latitude is not None else None,
         "animal_type": payload.animal_type,
         "affected_count": payload.affected_count,
         "death_count": payload.death_count,

@@ -4,7 +4,7 @@ from typing import List, Optional
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from app.models.reference import AddressInput, LocationOut
+from app.models.reference import AddressInput, LocationOut, validate_village_id
 
 VALID_ROLES = ("FARMER", "VETERINARIAN", "OFFICIAL", "PARA_VET")
 _GEO_ROLES = ("VETERINARIAN", "PARA_VET")
@@ -41,6 +41,44 @@ def _validate_phone_number(value: str) -> str:
     return cleaned
 
 
+class ServiceVillageInput(BaseModel):
+    """One village a Veterinarian/Para-Vet declares they will cover.
+
+    WHY THIS IS NOT JUST A STRING
+    -----------------------------
+    Service areas used to be plain names, and eligibility was decided by
+    comparing that text to the village text on a case. India has many
+    villages that share a name -- there is more than one Gandamguda in Ranga
+    Reddy district alone -- so "same string" and "same place" are simply
+    different questions, and no amount of normalisation closes that gap.
+
+    `village_id` is the gazetteer identity (see village_service), and it is
+    what case assignment matches on. `name` is kept alongside it for display
+    and for the one case the id cannot cover: a hamlet OpenStreetMap has
+    never heard of, typed by hand. Such a row has `village_id = None` and
+    falls back to the old name comparison -- which is correct, because
+    without an id there is nothing better to compare.
+    """
+
+    name: str = Field(min_length=1, max_length=200)
+    village_id: Optional[str] = Field(default=None, max_length=100)
+
+    @field_validator("village_id")
+    @classmethod
+    def _validate_village_id(cls, value: Optional[str]) -> Optional[str]:
+        # Same shape check as AddressInput: a malformed id must become a 422
+        # here, not a Postgres type error partway through creating a profile.
+        return validate_village_id(value)
+
+    @field_validator("name")
+    @classmethod
+    def _strip_name(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("A service-area village name is required.")
+        return cleaned
+
+
 class ProfileCreate(BaseModel):
     full_name: str = Field(min_length=1, max_length=200)
     role: str = Field(default="FARMER")
@@ -64,6 +102,12 @@ class ProfileCreate(BaseModel):
     # roles and rejected for everyone else (see _check_role_specific_fields).
     primary_district: Optional[str] = Field(default=None, max_length=200)
     service_areas: List[str] = Field(default_factory=list)
+    # The same service areas, carrying their gazetteer ids. This is the
+    # field the current frontend sends; `service_areas` above stays for
+    # older clients and for anything that only has names to offer. When both
+    # arrive, this one wins and `service_areas` is derived from it, so there
+    # is exactly one list downstream and the two can never disagree.
+    service_area_villages: List[ServiceVillageInput] = Field(default_factory=list)
 
     # OFFICIAL (req #10): department/organisation and designation, plus the
     # same `primary_district` field above reused as their single jurisdiction
@@ -100,12 +144,22 @@ class ProfileCreate(BaseModel):
         if self.role in _GEO_ROLES:
             if not (self.primary_district or "").strip():
                 raise ValueError(f"primary_district is required for role {self.role}.")
-            areas = [a.strip() for a in self.service_areas if a and a.strip()]
+            # One list downstream, whichever field it arrived in. The
+            # structured form is authoritative when present; the flat names
+            # are promoted to id-less entries otherwise, which is exactly
+            # what an older client can express.
+            if self.service_area_villages:
+                self.service_areas = [v.name for v in self.service_area_villages]
+            else:
+                self.service_area_villages = [
+                    ServiceVillageInput(name=a.strip()) for a in self.service_areas if a and a.strip()
+                ]
+                self.service_areas = [v.name for v in self.service_area_villages]
+            areas = self.service_areas
             if not (1 <= len(areas) <= MAX_SERVICE_AREAS):
                 raise ValueError(
                     f"Provide between 1 and {MAX_SERVICE_AREAS} service-area villages for role {self.role}."
                 )
-            self.service_areas = areas
             if self.department or self.designation:
                 raise ValueError(f"department/designation do not apply to role {self.role}.")
         elif self.role == "OFFICIAL":
@@ -115,14 +169,20 @@ class ProfileCreate(BaseModel):
                 raise ValueError("department is required for role OFFICIAL.")
             if not (self.designation or "").strip():
                 raise ValueError("designation is required for role OFFICIAL.")
-            if self.service_areas:
+            if self.service_areas or self.service_area_villages:
                 raise ValueError("service_areas do not apply to role OFFICIAL (jurisdiction is district-only).")
         else:
             # FARMER: none of these role-specific fields apply. Rejected
             # rather than silently ignored so a frontend bug (sending them
             # for the wrong role) surfaces immediately instead of storing
             # data nobody will ever see.
-            if self.primary_district or self.service_areas or self.department or self.designation:
+            if (
+                self.primary_district
+                or self.service_areas
+                or self.service_area_villages
+                or self.department
+                or self.designation
+            ):
                 raise ValueError("primary_district/service_areas/department/designation only apply to non-FARMER roles.")
 
         if self.role in PROFESSIONAL_ROLES:
@@ -181,6 +241,21 @@ class Profile(BaseModel):
     department: Optional[str] = None
     designation: Optional[str] = None
     professional_id_number: Optional[str] = None
+
+    # WHERE THIS PERSON IS, as they pinned it themselves: a farmer's farm, a
+    # vet or para-vet's clinic/base. Distinct from `service_areas`, which is
+    # where a professional is willing to travel to, and distinct from
+    # `address`, whose `locations` row is SHARED by everyone in the village
+    # and therefore can never hold one person's pin.
+    #
+    # Read back so a report can default its incident pin to the farmer's own
+    # farm, and so ranking can measure a professional's travel distance.
+    # Null for every account that has not pinned -- which stays null rather
+    # than being filled in with a village or district centroid, because
+    # "roughly the village" is not the same claim as "this is my farm".
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+    coordinate_precision: Optional[str] = None
 
     # PHASE 2 (2026), items 4/5: FARMER and ADMIN are always "ACTIVE"
     # (immediate access, no verification step). VETERINARIAN/PARA_VET/

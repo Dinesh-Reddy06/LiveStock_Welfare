@@ -336,7 +336,10 @@ export default function DiagnosticsEscalationCard({ report, canManage }: Diagnos
                     ))}
                   </select>
                 </label>
-                <AddressFields value={regAddress} onChange={setRegAddress} />
+                {/* No pin: a facility record stores an address, not a
+                    coordinate, so a marker dropped here would be collected
+                    and discarded. */}
+                <AddressFields value={regAddress} onChange={setRegAddress} hidePicker />
                 <label>
                   {t('diagnostics.facilityPhoneLabel')}
                   <input

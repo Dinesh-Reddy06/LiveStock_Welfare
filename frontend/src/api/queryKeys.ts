@@ -39,6 +39,11 @@ export const qk = {
     // Reference data changes about never — see hooks.ts for its much longer
     // staleTime.
     adminAreas: ['reference', 'admin-areas'] as const,
+    // Cached per district: the gazetteer is fetched from OpenStreetMap at
+    // most once per district on the backend, and this keeps the client from
+    // re-asking as a user moves between form steps.
+    villages: (state: string, district: string) =>
+      ['reference', 'villages', state, district] as const,
   },
 
   vet: {

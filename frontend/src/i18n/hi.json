@@ -634,7 +634,8 @@
     "reviewCase": "मामले की समीक्षा करें",
     "claimCase": "मामले का दावा करें",
     "myResolvedCasesHeading": "मेरे समाधानित मामले ({{count}})",
-    "showingDistrict": "{{district}} से अनुरोध दिखाए जा रहे हैं — आपके गांवों को सर्वोच्च प्राथमिकता मिलती है: {{villages}}।"
+    "showingDistrict": "{{district}} से अनुरोध दिखाए जा रहे हैं — आपके गांवों को सर्वोच्च प्राथमिकता मिलती है: {{villages}}।",
+    "distanceAway": "· {{km}} किमी दूर"
   },
   "paraVetDashboard": {
     "heading": "फील्ड मामले",
@@ -814,16 +815,21 @@
       "jurisdictionHint": "साइन अप करते समय एक बार सेट किया जाता है। यह बाद में आपकी प्रोफ़ाइल में दिखाया जाता है और वहां बदला नहीं जा सकता।",
       "jurisdictionRequired": "कृपया अपना विभाग, पदनाम और क्षेत्राधिकार जिला दर्ज करें।",
       "primaryDistrictLabel": "प्राथमिक जिला",
-      "serviceAreaPlaceholder": "जैसे नेल्लोर",
       "serviceAreasHint": "अपने प्राथमिक जिले के भीतर 1 से 5 गांव जोड़ें जिन्हें आप कवर करेंगे।",
       "serviceAreasLabel": "सेवा क्षेत्र के गांव",
-      "addServiceArea": "एक और गांव जोड़ें",
       "professionalIdNumberLabel": "व्यावसायिक आईडी / पंजीकरण संख्या",
       "professionalIdNumberPlaceholderVet": "जैसे पशु चिकित्सा परिषद पंजीकरण संख्या",
       "professionalIdNumberPlaceholderOfficial": "जैसे कर्मचारी / सरकारी आईडी संख्या",
       "documentsTitle": "सत्यापन दस्तावेज़ अपलोड करें",
       "documentsSubtitle": "आपका खाता बन गया है। एक व्यवस्थापक आपके पंजीकरण को सत्यापित कर सके, इसके लिए कम से कम एक दस्तावेज़ अपलोड करें — आप बाद में अपने खाता स्थिति पृष्ठ से और जोड़ सकते हैं।",
-      "documentsContinue": "जारी रखें"
+      "documentsContinue": "जारी रखें",
+      "serviceAreaUnmatched": "गाँव सूची में नहीं — यह क्षेत्र नाम से मिलाया जाएगा।",
+      "serviceAreaSelectDistrictFirst": "गाँव देखने के लिए ऊपर ज़िला चुनें।",
+      "serviceAreaSearchPlaceholder": "गाँव खोजें, या सूची में न हो तो टाइप करें",
+      "serviceAreaNoMatches": "इस खोज से कोई गाँव नहीं मिला।",
+      "serviceAreaAddTyped": "\"{{name}}\" जोड़ें",
+      "serviceAreaAtCap": "आपने अधिकतम {{max}} सेवा क्षेत्र चुन लिए हैं।",
+      "serviceAreaSelectedCount": "{{max}} में से {{count}} सेवा क्षेत्र चुने गए।"
     },
     "noAccess": {
       "heading": "इस खाते के लिए अभी कोई डैशबोर्ड नहीं है",
@@ -918,7 +924,20 @@
     "localityHint": "गाँव या शहर के भीतर की कॉलोनी या क्षेत्र। एक ही नाम के दो गाँवों में अंतर यही बताता है।",
     "pincodeOptional": "पिन कोड (वैकल्पिक)",
     "pincodePlaceholder": "जैसे 500086",
-    "pincodeHint": "6 अंक। आपके खेत को मानचित्र पर सही जगह दिखाने में मदद करता है।"
+    "pincodeHint": "6 अंक। आपके खेत को मानचित्र पर सही जगह दिखाने में मदद करता है।",
+    "villageSelectDistrictFirst": "पहले राज्य और ज़िला चुनें।",
+    "villageLoading": "गाँव लोड हो रहे हैं…",
+    "villageHintWithList": "मिले {{count}} स्थानों में से चुनें, या सूची में न हो तो स्वयं लिखें।"
+  },
+  "locationPicker": {
+    "label": "सटीक स्थान चिह्नित करें",
+    "hint": "मानचित्र पर टैप करके मार्कर लगाएँ, फिर खींचकर ठीक करें। यह अकेले पते से अधिक सटीक है।",
+    "pinned": "{{lat}}, {{lon}} पर चिह्नित",
+    "notPinned": "अभी कोई चिह्न नहीं — जोड़ने के लिए मानचित्र पर टैप करें।",
+    "clinicLabel": "अपना क्लिनिक या केंद्र चिह्नित करें",
+    "clinicHint": "जहाँ आप वास्तव में स्थित हैं। यह आपके सेवा गाँवों से अलग है।",
+    "incidentLabel": "समस्या का स्थान चिह्नित करें",
+    "incidentHint": "प्रभावित खेत या स्थान पर मानचित्र में टैप करें। इससे आपका मामला सही व्यक्ति तक पहुँचता है।"
   },
   "officialGeospatialRisk": {
     "heading": "भौगोलिक जोखिम",

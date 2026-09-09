@@ -140,6 +140,16 @@ export default function MyProfilePage() {
               <dt>{t('address.village')}</dt>
               <dd>{address.village}</dd>
             </div>
+            {/* Locality and PIN were being collected at signup and then
+                never shown back. They are the two fields that disambiguate
+                a repeated village name, so a farmer who typed them should
+                be able to check they were stored correctly. */}
+            {address.locality && (
+              <div>
+                <dt>{t('address.localityOptional')}</dt>
+                <dd>{address.locality}</dd>
+              </div>
+            )}
             {address.block && (
               <div>
                 <dt>{t('address.blockOptional')}</dt>
@@ -154,6 +164,31 @@ export default function MyProfilePage() {
               <dt>{t('address.state')}</dt>
               <dd>{address.state}</dd>
             </div>
+            {address.pincode && (
+              <div>
+                <dt>{t('address.pincodeOptional')}</dt>
+                <dd>{address.pincode}</dd>
+              </div>
+            )}
+            {/* The pin itself, when there is one. Shown as coordinates
+                rather than a second map: this page is display-only by
+                design (the registered-once location rule), and a map here
+                would invite an edit that is deliberately not offered. */}
+            {profile.latitude !== null && profile.longitude !== null && (
+              <div>
+                <dt>
+                  {profile.role === 'VETERINARIAN' || profile.role === 'PARA_VET'
+                    ? t('locationPicker.clinicLabel')
+                    : t('locationPicker.label')}
+                </dt>
+                <dd>
+                  {t('locationPicker.pinned', {
+                    lat: profile.latitude.toFixed(6),
+                    lon: profile.longitude.toFixed(6),
+                  })}
+                </dd>
+              </div>
+            )}
           </dl>
         ) : (
           <p className="section-hint">{t('profile.noAddressOnFile')}</p>

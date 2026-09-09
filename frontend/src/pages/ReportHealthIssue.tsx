@@ -134,7 +134,17 @@ export default function ReportHealthIssue() {
   // profile is known — the reference data above no longer gates it.
   useEffect(() => {
     if (profile?.address) {
-      setAddress(addressFromLocation(profile.address))
+      // Carry the farmer's own farm pin across as the incident's starting
+      // coordinate, not just the village text. A report filed from home is
+      // the common case, and the farm pin is far more precise than anything
+      // that could be geocoded from the address afterwards. The farmer can
+      // still move it — see the "somewhere else" branch below.
+      setAddress(
+        addressFromLocation(profile.address, {
+          latitude: profile.latitude,
+          longitude: profile.longitude,
+        }),
+      )
       setLocationMode('SAVED')
     } else {
       setLocationMode('DIFFERENT')
@@ -384,7 +394,12 @@ export default function ReportHealthIssue() {
                   onChange={() => {
                     if (!profile?.address) return
                     setLocationMode('SAVED')
-                    setAddress(addressFromLocation(profile.address))
+                    setAddress(
+                      addressFromLocation(profile.address, {
+                        latitude: profile.latitude,
+                        longitude: profile.longitude,
+                      }),
+                    )
                   }}
                 />
                 {t('report.affectedSection.useSavedLocation')}
@@ -409,7 +424,15 @@ export default function ReportHealthIssue() {
             )}
 
             {(!hasSavedLocation || locationMode === 'DIFFERENT') && (
-              <AddressFields value={address} onChange={setAddress} />
+              <AddressFields
+                value={address}
+                onChange={setAddress}
+                // This pin is the INCIDENT site. It is stored on the report
+                // itself, and it — not the reporter's registered address —
+                // is what routes the case to a professional.
+                pickerLabel={t('locationPicker.incidentLabel')}
+                pickerHint={t('locationPicker.incidentHint')}
+              />
             )}
 
             {hasSavedLocation && locationMode === 'SAVED' && (

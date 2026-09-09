@@ -634,7 +634,8 @@
     "reviewCase": "Review case",
     "claimCase": "Claim case",
     "myResolvedCasesHeading": "My resolved cases ({{count}})",
-    "showingDistrict": "Showing requests from {{district}} — your villages get top priority: {{villages}}."
+    "showingDistrict": "Showing requests from {{district}} — your villages get top priority: {{villages}}.",
+    "distanceAway": "· {{km}} km away"
   },
   "paraVetDashboard": {
     "heading": "Field cases",
@@ -814,16 +815,21 @@
       "jurisdictionHint": "Set once when you sign up. This is shown on your profile afterwards and can't be changed there.",
       "jurisdictionRequired": "Please enter your department, designation, and jurisdiction district.",
       "primaryDistrictLabel": "Primary district",
-      "serviceAreaPlaceholder": "e.g. Kandukur",
       "serviceAreasHint": "Add 1 to 5 villages you'll cover, all within your primary district.",
       "serviceAreasLabel": "Service area villages",
-      "addServiceArea": "Add another village",
       "professionalIdNumberLabel": "Professional ID / registration number",
       "professionalIdNumberPlaceholderVet": "e.g. veterinary council registration number",
       "professionalIdNumberPlaceholderOfficial": "e.g. employee / government ID number",
       "documentsTitle": "Upload verification documents",
       "documentsSubtitle": "Your account is created. Upload at least one document so an admin can verify your registration — you can add more later from your account status page.",
-      "documentsContinue": "Continue"
+      "documentsContinue": "Continue",
+      "serviceAreaUnmatched": "Not in the village list — this area will be matched by name.",
+      "serviceAreaSelectDistrictFirst": "Choose a district above to see its villages.",
+      "serviceAreaSearchPlaceholder": "Search villages, or type one that isn't listed",
+      "serviceAreaNoMatches": "No villages match that search.",
+      "serviceAreaAddTyped": "Add \"{{name}}\"",
+      "serviceAreaAtCap": "You have selected the maximum of {{max}} service areas.",
+      "serviceAreaSelectedCount": "{{count}} of {{max}} service areas selected."
     },
     "noAccess": {
       "heading": "No dashboard for this account yet",
@@ -918,7 +924,20 @@
     "localityHint": "The colony or area within the village or city. This is what tells two villages of the same name apart.",
     "pincodeOptional": "PIN code (optional)",
     "pincodePlaceholder": "e.g. 500086",
-    "pincodeHint": "6 digits. Helps place your farm accurately on the map."
+    "pincodeHint": "6 digits. Helps place your farm accurately on the map.",
+    "villageSelectDistrictFirst": "Choose a state and district first.",
+    "villageLoading": "Loading villages…",
+    "villageHintWithList": "Pick from the {{count}} places found, or type your own if it is not listed."
+  },
+  "locationPicker": {
+    "label": "Pin the exact location",
+    "hint": "Tap the map to place a marker, then drag it to fine-tune. This is more accurate than an address alone.",
+    "pinned": "Pinned at {{lat}}, {{lon}}",
+    "notPinned": "No pin placed yet — tap the map to add one.",
+    "clinicLabel": "Pin your clinic or base",
+    "clinicHint": "Where you are physically based. Different from the villages you serve.",
+    "incidentLabel": "Pin where the problem is",
+    "incidentHint": "Tap the map at the affected farm or field. Used to route your case to the right professional."
   },
   "officialGeospatialRisk": {
     "heading": "Geospatial risk",

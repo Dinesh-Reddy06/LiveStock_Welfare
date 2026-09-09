@@ -19,12 +19,13 @@ what keeps every existing Vet/Official account fully working the moment
 this phase ships, with no data migration required (see the migration's own
 comment for why no backfill was needed).
 """
-from typing import Dict, List, Optional, Set
+import math
+from typing import Dict, List, NamedTuple, Optional, Sequence, Set, Tuple
 
 from app.core import cache
 from app.core.supabase_client import get_supabase_admin
 from app.models.reference import AddressInput, LocationOut
-from app.services import location_reference
+from app.services import location_reference, village_service
 
 
 class GeoError(Exception):
@@ -111,7 +112,7 @@ def get_or_create_location(address: AddressInput) -> str:
     # scanning every location, then decide on the normalized key.
     candidates = (
         supabase.table("locations")
-        .select("id,village,locality,block,district,state,pincode")
+        .select("id,village,locality,block,district,state,pincode,village_id")
         .eq("state", canonical["state"])
         .eq("district", canonical["district"])
         .execute()
@@ -130,6 +131,17 @@ def get_or_create_location(address: AddressInput) -> str:
         if candidate_key == wanted_key:
             return candidate["id"]
 
+    # The gazetteer link is a property of the PLACE, so it belongs on this
+    # shared row. The caller's pinned coordinate is not — that is personal to
+    # whoever is registering and is stored on their own profile/report row.
+    #
+    # If the client did not send a village_id (an older client, or a village
+    # typed by hand), try to resolve one here, so an address still becomes
+    # eligible for id-based assignment without the user doing anything.
+    village_id = getattr(address, "village_id", None) or village_service.find_village_id(
+        canonical["state"], canonical["district"], canonical["village"]
+    )
+
     row = {
         "village": canonical["village"],
         "locality": canonical["locality"],
@@ -137,6 +149,7 @@ def get_or_create_location(address: AddressInput) -> str:
         "district": canonical["district"],
         "state": canonical["state"],
         "pincode": canonical["pincode"],
+        "village_id": village_id,
     }
     result = supabase.table("locations").insert(row).execute()
     if not result.data:
@@ -160,7 +173,7 @@ def get_location(location_id: Optional[str]) -> Optional[LocationOut]:
     return LocationOut(
         **{
             k: row.get(k)
-            for k in ("id", "village", "locality", "block", "district", "state", "pincode")
+            for k in ("id", "village", "locality", "block", "district", "state", "pincode", "village_id")
         }
     )
 
@@ -194,7 +207,7 @@ def get_location_rows(location_ids) -> Dict[str, dict]:
     supabase = get_supabase_admin()
     rows = (
         supabase.table("locations")
-        .select("id,village,locality,block,district,state,pincode")
+        .select("id,village,locality,block,district,state,pincode,village_id")
         .in_("id", missing)
         .execute()
         .data
@@ -229,7 +242,43 @@ def _normalize_village(value: str) -> str:
     return location_reference.title_case_name(value)
 
 
-def register_vet_coverage(profile_id: str, primary_district: str, service_areas: List[str]) -> None:
+class ServiceVillage(NamedTuple):
+    """One declared service area, resolved to (name, gazetteer id).
+
+    The id is the part that matters — it is what eligibility compares. The
+    name rides along for display, and carries the whole answer only for a
+    village the gazetteer does not know.
+    """
+
+    name: str
+    village_id: Optional[str]
+
+
+def _coerce_service_village(raw: object) -> Optional[ServiceVillage]:
+    """Accept every shape a caller might legitimately have.
+
+    A plain string (an older client, or an internal caller that only has
+    names), a mapping, or anything with `.name` / `.village_id` attributes —
+    which is what the API model hands over. Returns None for an entry with
+    no usable name, so callers can filter blanks without special-casing.
+    """
+    if isinstance(raw, str):
+        name, village_id = raw, None
+    elif isinstance(raw, dict):
+        name, village_id = str(raw.get("name") or ""), raw.get("village_id")
+    else:
+        name = str(getattr(raw, "name", "") or "")
+        village_id = getattr(raw, "village_id", None)
+
+    normalized = _normalize_village(name)
+    if not normalized:
+        return None
+    return ServiceVillage(normalized, str(village_id) if village_id else None)
+
+
+def register_vet_coverage(
+    profile_id: str, primary_district: str, service_areas: Sequence[object]
+) -> None:
     """PHASE 1 (items 3/7/9): registers a Veterinarian/Para-Vet's coverage
     ONCE, at profile creation -- one primary district plus 1-5 service-area
     villages, all necessarily within that same district (there is no
@@ -254,12 +303,16 @@ def register_vet_coverage(profile_id: str, primary_district: str, service_areas:
         raise ServiceAreaError(422, "A primary district is required.")
 
     seen: Set[str] = set()
-    villages: List[str] = []
+    villages: List[ServiceVillage] = []
     for raw in service_areas:
-        village = _normalize_village(raw)
-        if not village:
+        village = _coerce_service_village(raw)
+        if village is None:
             continue
-        key = village.lower()
+        # Dedupe on the ID when there is one, and only fall back to the name
+        # otherwise. Two villages that share a name are two service areas,
+        # not a duplicate — collapsing them on text would silently drop half
+        # of a professional's declared coverage.
+        key = village.village_id or f"name:{village.name.lower()}"
         if key in seen:
             continue
         seen.add(key)
@@ -273,7 +326,15 @@ def register_vet_coverage(profile_id: str, primary_district: str, service_areas:
     supabase = get_supabase_admin()
     supabase.table("vet_service_areas").delete().eq("vet_id", profile_id).execute()
     supabase.table("vet_service_areas").insert(
-        [{"vet_id": profile_id, "district": district, "village": village} for village in villages]
+        [
+            {
+                "vet_id": profile_id,
+                "district": district,
+                "village": village.name,
+                "village_id": village.village_id,
+            }
+            for village in villages
+        ]
     ).execute()
 
 
@@ -307,14 +368,122 @@ def get_primary_district(role: str, profile_id: str) -> Optional[str]:
 
 
 def get_service_area_villages(profile_id: str) -> List[str]:
-    """The Vet/Para-Vet's own registered service-area villages (req #7/#8/
-    #9's "exact registered service area" tier) -- empty for an
-    unscoped/legacy account or a non-vet role."""
+    """The Vet/Para-Vet's registered service-area village NAMES.
+
+    Retained for display and for the legacy matching path only. Assignment
+    prefers `get_service_area_village_ids` below — see location_priority.
+    """
     supabase = get_supabase_admin()
     rows = (
         supabase.table("vet_service_areas").select("village").eq("vet_id", profile_id).execute().data or []
     )
     return sorted({row["village"] for row in rows if row.get("village")})
+
+
+def get_service_area_village_ids(profile_id: str) -> Set[str]:
+    """The Vet/Para-Vet's service areas as canonical village IDs.
+
+    This is what eligibility is decided on. An id comparison cannot be
+    fooled by spelling, casing, or two real places sharing a name — which
+    is exactly how a case in one Gandamguda was being measured against a
+    professional serving a different one.
+
+    Empty for an unscoped account, for a non-vet role, and for a
+    professional who registered before the gazetteer existed. That last
+    case is why the text path below still exists.
+    """
+    supabase = get_supabase_admin()
+    rows = (
+        supabase.table("vet_service_areas").select("village_id").eq("vet_id", profile_id).execute().data or []
+    )
+    return {row["village_id"] for row in rows if row.get("village_id")}
+
+
+# Mean Earth radius. Good to a fraction of a percent at the distances that
+# matter here (a professional travelling to a farm), and it needs no
+# dependency — which keeps this usable inside the pure ranking logic.
+_EARTH_RADIUS_KM = 6371.0088
+
+
+def haversine_km(
+    lat1: Optional[float], lon1: Optional[float], lat2: Optional[float], lon2: Optional[float]
+) -> Optional[float]:
+    """Great-circle distance in kilometres, or None if either point is absent.
+
+    Returning None rather than a sentinel is deliberate: "we do not know how
+    far away this is" and "this is zero kilometres away" must never be
+    confused by the ranking, and a magic large number would quietly sort
+    unknown-distance professionals last as though they were far away.
+    """
+    if lat1 is None or lon1 is None or lat2 is None or lon2 is None:
+        return None
+    try:
+        phi1, phi2 = math.radians(float(lat1)), math.radians(float(lat2))
+        d_phi = phi2 - phi1
+        d_lambda = math.radians(float(lon2) - float(lon1))
+    except (TypeError, ValueError):
+        return None
+    a = math.sin(d_phi / 2) ** 2 + math.cos(phi1) * math.cos(phi2) * math.sin(d_lambda / 2) ** 2
+    return 2 * _EARTH_RADIUS_KM * math.asin(math.sqrt(a))
+
+
+def get_base_coordinates(profile_id: str) -> Tuple[Optional[float], Optional[float]]:
+    """A professional's own pinned base (clinic/home), or (None, None).
+
+    Read from `profiles`, NOT from the joined `locations` row: that row is
+    shared by everyone registered in the same village, so it can only ever
+    hold the village, never this person's clinic. Null for anyone who has
+    not pinned — and it stays null rather than falling back to a centroid,
+    because a district's centre is not a claim about where a vet works.
+    """
+    supabase = get_supabase_admin()
+    result = (
+        supabase.table("profiles")
+        .select("latitude, longitude")
+        .eq("id", profile_id)
+        .maybe_single()
+        .execute()
+    )
+    row = (result.data if result else None) or {}
+    return row.get("latitude"), row.get("longitude")
+
+
+def case_coordinates(
+    report_row: Optional[dict], location: Optional[LocationOut]
+) -> Tuple[Optional[float], Optional[float]]:
+    """Where a case actually happened, most precise source first.
+
+    The report's own pin comes first: the farmer placed it on the incident
+    site, which may not be their own farm and may not be the village centre.
+    The shared village coordinate is the fallback — coarser, but real. A
+    location with no coordinate at all yields (None, None) rather than a
+    guess.
+    """
+    if report_row:
+        lat, lon = report_row.get("latitude"), report_row.get("longitude")
+        if lat is not None and lon is not None:
+            return lat, lon
+    if location is not None:
+        return getattr(location, "latitude", None), getattr(location, "longitude", None)
+    return None, None
+
+
+def distance_sort_key(distance_km: Optional[float]) -> Tuple[int, float]:
+    """Sortable form of a possibly-unknown distance.
+
+    Known distances sort ascending; an unknown distance sorts after all of
+    them. That is a statement about CONFIDENCE, not about geography: the
+    ranking puts first the cases it can positively confirm are close by, and
+    it cannot confirm that for a case or a professional with no coordinate.
+
+    Crucially this only ever reorders candidates that are already equal on
+    priority tier and severity, and it never removes anything — an
+    unpinned professional still sees every case in their service area, in
+    the same relative order as before coordinates existed.
+    """
+    if distance_km is None:
+        return (1, 0.0)
+    return (0, distance_km)
 
 
 def location_priority(
@@ -323,6 +492,9 @@ def location_priority(
     covered_districts: Set[str],
     case_district: Optional[str],
     case_village: Optional[str],
+    *,
+    service_village_ids: Optional[Set[str]] = None,
+    case_village_id: Optional[str] = None,
 ) -> Optional[int]:
     """PHASE 1 (item 8, vet/para-vet case priority -- also reused by
     officials for consistency): returns a location-priority tier, or `None`
@@ -348,12 +520,38 @@ def location_priority(
     if not primary_district:
         return 1
     if case_district == primary_district:
-        village_norm = _normalize_village(case_village or "").lower()
-        service_norm = {v.lower() for v in service_villages}
-        return 2 if village_norm and village_norm in service_norm else 1
+        return 2 if _serves_village(service_villages, service_village_ids, case_village, case_village_id) else 1
     if not case_district or case_district not in covered_districts:
         return 1
     return None
+
+
+def _serves_village(
+    service_villages: List[str],
+    service_village_ids: Optional[Set[str]],
+    case_village: Optional[str],
+    case_village_id: Optional[str],
+) -> bool:
+    """Does this professional's service area cover the case's village?
+
+    ID FIRST, and the id answer is final. When both sides carry a gazetteer
+    id, that comparison is the whole answer — a match is a match and a
+    non-match is a non-match, and the typed names are not consulted at all.
+    Falling through to the text on an id MISS would resurrect exactly the
+    bug this replaces: two different real villages that happen to share a
+    name would compare equal again.
+
+    The text path is reached only when one side has no id — a professional
+    who registered before the gazetteer existed, or a case whose village is
+    not in OSM. Those rows have to keep working, and the path retires itself
+    naturally as accounts re-register.
+    """
+    if case_village_id and service_village_ids:
+        return case_village_id in service_village_ids
+
+    village_norm = _normalize_village(case_village or "").lower()
+    service_norm = {v.lower() for v in service_villages}
+    return bool(village_norm and village_norm in service_norm)
 
 
 def list_districts() -> List[str]:

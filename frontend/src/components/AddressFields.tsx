@@ -1,12 +1,19 @@
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { useAdminAreas } from '../api/hooks'
+import { useAdminAreas, useVillages } from '../api/hooks'
 import type { Address } from '../types'
+import LocationPicker from './LocationPicker'
 
 interface AddressFieldsProps {
   value: Address
   onChange: (address: Address) => void
+  /** Hides the map. Used where a precise point is meaningless — an
+   *  official's jurisdiction is a district, not a spot on the ground. */
+  hidePicker?: boolean
+  /** Overrides the picker's caption, e.g. "Pin your clinic" for a vet. */
+  pickerLabel?: string
+  pickerHint?: string
 }
 
 /**
@@ -51,7 +58,13 @@ interface AddressFieldsProps {
  * list from data already in memory — no request per selection, which
  * matters on the connections this app is for.
  */
-export default function AddressFields({ value, onChange }: AddressFieldsProps) {
+export default function AddressFields({
+  value,
+  onChange,
+  hidePicker = false,
+  pickerLabel,
+  pickerHint,
+}: AddressFieldsProps) {
   const { t } = useTranslation()
   const { data: areas, isPending, isError } = useAdminAreas()
 
@@ -60,27 +73,78 @@ export default function AddressFields({ value, onChange }: AddressFieldsProps) {
     return areas.find((area) => area.name === value.state)?.districts ?? []
   }, [areas, value.state])
 
+  // Third level of the hierarchy. Only fetched once a district is chosen.
+  const { data: villages, isPending: villagesPending } = useVillages(value.state, value.district)
+  // The hook only runs with BOTH a state and a district; without them the
+  // query sits disabled and permanently "pending", which is not the same as
+  // loading and must not be shown as such.
+  const villagesLoading = Boolean(value.state && value.district) && villagesPending
+
+  // Where the picker map should open: the chosen village's own published
+  // centre. Not a guess — it comes from the gazetteer, and it is only a
+  // starting view, never saved as the user's position.
+  const villageCenter = useMemo(() => {
+    const match = villages?.find((v) => v.name === value.village)
+    if (!match || match.latitude === null || match.longitude === null) return null
+    return { latitude: match.latitude, longitude: match.longitude }
+  }, [villages, value.village])
+
+  function handleVillageChange(name: string) {
+    // Carry the gazetteer id alongside the name. THIS is what assignment
+    // matches on; the name is for display. A village typed by hand, or one
+    // the gazetteer does not know, simply has no id and falls back to name
+    // matching on the backend.
+    const match = villages?.find((v) => v.name === name)
+    onChange({ ...value, village: name, village_id: match?.id ?? null })
+  }
+
   // If the reference list can't be reached, fall back to plain text inputs
   // rather than trapping the user behind two empty dropdowns.
   const useFreeText = isError || (!isPending && !areas?.length)
 
   function handleStateChange(nextState: string) {
-    // Changing state invalidates the district: keeping the old one would
-    // store a district that does not belong to the selected state.
-    onChange({ ...value, state: nextState, district: '' })
+    // Changing state invalidates everything below it: a district does not
+    // belong to the new state, and neither does the village or its id.
+    onChange({ ...value, state: nextState, district: '', village: '', village_id: null })
+  }
+
+  function handleDistrictChange(nextDistrict: string) {
+    // Same cascade one level down. Keeping a village id from the previous
+    // district would be worse than keeping stale text — it would silently
+    // point assignment at a village in the wrong district.
+    onChange({ ...value, district: nextDistrict, village: '', village_id: null })
   }
 
   return (
     <>
+      {/* Village is a datalist rather than a <select>: the gazetteer is good
+          but not complete, and a farmer whose hamlet OpenStreetMap has never
+          heard of must still be able to register. Picking a listed option
+          attaches its id; typing a new name is still accepted. */}
       <label>
         {t('address.village')}
         <input
           value={value.village}
-          onChange={(e) => onChange({ ...value, village: e.target.value })}
+          onChange={(e) => handleVillageChange(e.target.value)}
           placeholder={t('address.villagePlaceholder')}
+          list="address-village-options"
+          autoComplete="off"
           required
         />
-        <span className="field-hint">{t('address.villageHint')}</span>
+        <datalist id="address-village-options">
+          {villages?.map((village) => (
+            <option key={`${village.id ?? 'name'}-${village.name}`} value={village.name} />
+          ))}
+        </datalist>
+        <span className="field-hint">
+          {!value.district
+            ? t('address.villageSelectDistrictFirst')
+            : villagesLoading
+              ? t('address.villageLoading')
+              : villages && villages.length > 0
+                ? t('address.villageHintWithList', { count: villages.length })
+                : t('address.villageHint')}
+        </span>
       </label>
 
       <label>
@@ -156,14 +220,14 @@ export default function AddressFields({ value, onChange }: AddressFieldsProps) {
           {useFreeText ? (
             <input
               value={value.district}
-              onChange={(e) => onChange({ ...value, district: e.target.value })}
+              onChange={(e) => handleDistrictChange(e.target.value)}
               placeholder={t('address.districtPlaceholder')}
               required
             />
           ) : (
             <select
               value={value.district}
-              onChange={(e) => onChange({ ...value, district: e.target.value })}
+              onChange={(e) => handleDistrictChange(e.target.value)}
               // A district only means something inside a state.
               disabled={!value.state || isPending}
               required
@@ -180,19 +244,48 @@ export default function AddressFields({ value, onChange }: AddressFieldsProps) {
           )}
         </label>
       </div>
+
+      {/* LAST, deliberately: the map opens on the village chosen above, so it
+          only makes sense once the hierarchy has been filled in. */}
+      {!hidePicker && (
+        <LocationPicker
+          latitude={value.latitude ?? null}
+          longitude={value.longitude ?? null}
+          onChange={(latitude, longitude) => onChange({ ...value, latitude, longitude })}
+          villageCenter={villageCenter}
+          label={pickerLabel}
+          hint={pickerHint}
+        />
+      )}
     </>
   )
 }
 
 export function emptyAddress(): Address {
-  return { village: '', locality: null, block: null, district: '', state: '', pincode: null }
+  return {
+    village: '',
+    locality: null,
+    block: null,
+    district: '',
+    state: '',
+    pincode: null,
+    village_id: null,
+    latitude: null,
+    longitude: null,
+  }
 }
 
 /** Prefill the form from a saved location — used to default a report's
  *  incident location to the farmer's own registered address, which they can
- *  then edit if the case happened somewhere else. `locality`/`pincode` are
- *  read defensively because rows created before those columns existed do not
- *  carry them. */
+ *  then edit if the case happened somewhere else. `locality`/`pincode`/
+ *  `village_id` are read defensively because rows created before those
+ *  columns existed do not carry them.
+ *
+ *  `pin` is the personal coordinate that belongs to the RECORD, not to the
+ *  shared `locations` row: a farmer's own farm pin, carried over so a report
+ *  filed from home starts already pinned at the farm. It is passed
+ *  separately for exactly that reason — the location row cannot hold it,
+ *  because everyone in the village shares that row. */
 export function addressFromLocation(
   location:
     | {
@@ -202,9 +295,11 @@ export function addressFromLocation(
         district: string
         state: string
         pincode?: string | null
+        village_id?: string | null
       }
     | null
     | undefined,
+  pin?: { latitude: number | null; longitude: number | null } | null,
 ): Address {
   if (!location) return emptyAddress()
   return {
@@ -214,6 +309,11 @@ export function addressFromLocation(
     district: location.district,
     state: location.state,
     pincode: location.pincode ?? null,
+    village_id: location.village_id ?? null,
+    // Both or neither — half a coordinate is not a position, and the backend
+    // rejects a lone one.
+    latitude: pin?.latitude ?? null,
+    longitude: pin?.longitude ?? null,
   }
 }
 
