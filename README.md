@@ -488,6 +488,4 @@ Developed for **Smart India Hackathon 2026**, to demonstrate how digital health 
 
 ---
 
-## 📜 License
 
-Add the project's license information here when finalized.
